@@ -37,8 +37,8 @@ test('the viewport fills the space left by the top bar, the tools and the palett
   await expect(page.getByRole('toolbar', { name: 'Outils' })).toBeVisible();
   await expect(page.getByRole('complementary', { name: 'Palette' })).toBeVisible();
 
-  // 1280 × 800 window: 48px top bar, 56px tool column, 296px palette panel, no timeline yet.
-  expect(await canvas.boundingBox()).toEqual({ x: 56, y: 48, width: 928, height: 752 });
+  // 1280 × 800 window: 48px top bar, 56px tool column, 296px palette panel, 96px timeline.
+  expect(await canvas.boundingBox()).toEqual({ x: 56, y: 48, width: 928, height: 656 });
   // A blank or single-color canvas has one color; the backdrop gradient, the table and
   // the grid have many.
   await expect.poll(() => countDistinctColors(page, canvas)).toBeGreaterThan(200);

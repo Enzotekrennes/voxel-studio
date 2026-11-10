@@ -38,10 +38,10 @@ arguments are invalid. The script does not save the `.blend` file.
 
 ## Options
 
-| Add-on option | Command line | Default | Meaning |
-|---|---|---|---|
-| Frames per Step | `--frames-per-step` | 12 | Frames each step takes to appear; 1 or more |
-| (chosen file) | `--input` | required | Path of the `.glb` exported by Voxel Studio |
+| Add-on option   | Command line        | Default  | Meaning                                     |
+| --------------- | ------------------- | -------- | ------------------------------------------- |
+| Frames per Step | `--frames-per-step` | 12       | Frames each step takes to appear; 1 or more |
+| (chosen file)   | `--input`           | required | Path of the `.glb` exported by Voxel Studio |
 
 ## What the import creates
 

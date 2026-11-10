@@ -1,0 +1,53 @@
+/*
+ * Select: native drop-down list at the 32px control height, outlined like a secondary
+ * button, with a drawn chevron in place of the browser arrow.
+ */
+
+.select {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.select__label {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.select__frame {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.select__input {
+  height: var(--size-control);
+  padding: 0 calc(var(--size-icon) + var(--space-2)) 0 var(--space-2);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  appearance: none;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--easing-standard);
+}
+
+.select__input:hover {
+  background: var(--color-surface-hover);
+}
+
+.select__input:active {
+  background: var(--color-surface-active);
+}
+
+.select__chevron {
+  position: absolute;
+  right: var(--space-1);
+  width: var(--size-icon);
+  height: var(--size-icon);
+  color: var(--color-text-muted);
+  pointer-events: none;
+}

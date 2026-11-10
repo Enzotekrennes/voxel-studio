@@ -1,9 +1,11 @@
 /**
  * Editor shell: lays out the top bar, the tool column, the 3D viewport, the palette
- * panel and the slot of the step timeline; wires the viewport to the editing tools,
- * runs the keyboard shortcuts and hosts the dialogs and messages. Exposes `EditorShell`.
+ * panel and the slot of the step timeline; wires the viewport to the editing tools and
+ * to the step replay, runs the keyboard shortcuts (including N, next step), tells why an
+ * edit was refused, and hosts the dialogs and messages. Exposes `EditorShell`.
  * Below 1024px of width, or without WebGL 2, a full-screen message replaces the editor.
- * File formats, storage and steps are not handled here: they plug in through props.
+ * File formats and storage are not handled here: they plug in through props; the
+ * timeline itself is given through the `timeline` prop.
  */
 import {
   useCallback,
@@ -22,6 +24,7 @@ import {
   useEditingStore,
 } from '../editing';
 import { createScene } from '../scene';
+import { attachStepsController, attachStepsShortcuts } from '../steps';
 import { Viewport, isWebGL2Available, type ViewportEngine } from '../viewport';
 
 import {
@@ -29,6 +32,7 @@ import {
   type FileActionId,
   type FileActions,
 } from './file-actions';
+import { editLockMessage, reportEditRefused, reportNextStepResult } from './edit-lock';
 import { NewSceneDialog } from './NewSceneDialog';
 import { Notice } from './Notice';
 import { PalettePanel } from './PalettePanel';
@@ -83,6 +87,19 @@ function openFirstScene(): void {
   );
 }
 
+/**
+ * Tells the user why an edit did nothing, each time the editing store counts a refusal
+ * caused by its lock (click with a tool, undo, redo during a replay).
+ *
+ * @returns A function that stops listening.
+ */
+function attachRefusalMessages(): () => void {
+  return editingStore.subscribe((state, previous) => {
+    if (state.refusedEditCount === previous.refusedEditCount) return;
+    if (state.editLock !== null) reportEditRefused(editLockMessage(state.editLock));
+  });
+}
+
 /** The editor itself, for windows of 1024px and more with WebGL 2. */
 function Editor({
   fileActions,
@@ -90,14 +107,16 @@ function Editor({
 }: Required<Pick<EditorShellProps, 'fileActions'>> & Pick<EditorShellProps, 'timeline'>) {
   const session = useEditingStore((state) => state.session);
   const activeTool = useEditingStore((state) => state.activeTool);
+  const editLock = useEditingStore((state) => state.editLock);
   const [dialog, setDialog] = useState<OpenDialog>(null);
   const [pendingAction, setPendingAction] = useState<FileActionId | null>(null);
   const viewportRef = useRef<HTMLElement>(null);
   const engineRef = useRef<ViewportEngine | null>(null);
-  const detachController = useRef<(() => void) | null>(null);
+  const detachControllers = useRef<(() => void) | null>(null);
   const rebuildFrame = useRef<number | null>(null);
 
   useEffect(openFirstScene, []);
+  useEffect(attachRefusalMessages, []);
 
   useEffect(
     () => () => {
@@ -117,10 +136,19 @@ function Editor({
   }, [sceneShown]);
 
   // Stable identity: the viewport recreates its engine when this callback changes.
+  // One editing controller and one steps controller at a time, those of the live engine:
+  // a second steps controller would make the replay advance twice as fast.
   const connectEngine = useCallback((engine: ViewportEngine | null) => {
-    detachController.current?.();
-    detachController.current = engine === null ? null : attachEditingController(engine);
+    detachControllers.current?.();
+    detachControllers.current = null;
     engineRef.current = engine;
+    if (engine === null) return;
+    const detachEditing = attachEditingController(engine);
+    const detachSteps = attachStepsController(engine);
+    detachControllers.current = () => {
+      detachEditing();
+      detachSteps();
+    };
   }, []);
 
   const redrawPalette = useCallback(() => {
@@ -163,14 +191,20 @@ function Editor({
   useEffect(() => {
     if (dialog !== null) return;
     const detachEditing = attachEditingShortcuts();
+    const detachSteps = attachStepsShortcuts(reportNextStepResult);
     const detachShell = attachShellShortcuts((shortcut) => runShellShortcut(shortcut));
     return () => {
       detachEditing();
+      detachSteps();
       detachShell();
     };
   }, [dialog]);
 
-  const toolHint = TOOL_DESCRIPTIONS.find((tool) => tool.id === activeTool)?.hint ?? '';
+  // While editing is locked, the hint says how to edit again instead of what a click does.
+  const toolHint =
+    editLock === null
+      ? (TOOL_DESCRIPTIONS.find((tool) => tool.id === activeTool)?.hint ?? '')
+      : editLockMessage(editLock);
 
   return (
     <div className="editor">
@@ -259,8 +293,10 @@ function Editor({
  *
  * @param props - See {@link EditorShellProps}.
  * @returns The editor or the message.
- * @remarks Listens to the keyboard on the window (tool, undo/redo, new scene, help and
- *   available file shortcuts) while no dialog is open.
+ * @remarks Listens to the keyboard on the window (tool, undo/redo, next step, new
+ *   scene, help and available file shortcuts) while no dialog is open; drives the step
+ *   threshold and the replay clock of the viewport; shows a message each time an edit is
+ *   refused because editing is locked.
  */
 export function EditorShell({
   fileActions = NO_FILE_ACTIONS,

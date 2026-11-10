@@ -83,6 +83,10 @@
   /* Keyboard focus ring, deliberately a different hue from the accent so "focused"
      never reads as "selected": 8.3:1 on surface, 7.5:1 on surface-raised. */
   --color-focus: #7db8ff;
+  /* Dark ring paired with the focus ring where the background may be light (the 3D view:
+     the focus blue is 1.1:1 on the table). 9.1:1 with the focus blue, 8.6:1 on the table
+     footprint, so one of the two rings always reads, whatever is behind. */
+  --color-focus-contrast: #121214;
 
   /* ------------------------------------------------------------------ */
   /* Status colors. Always paired with an icon and a text label.         */

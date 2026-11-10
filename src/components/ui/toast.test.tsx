@@ -90,4 +90,25 @@ describe('ToastRegion', () => {
     expect(onSelect).toHaveBeenCalledOnce();
     expect(screen.queryByRole('alert')).toBeNull();
   });
+
+  test('does not stack a unique message already on screen, but shows it again later', () => {
+    render(<ToastRegion />);
+    let first = 0;
+    let second = 0;
+    act(() => {
+      first = toast.warning('Arrêtez la lecture', { unique: true });
+      second = toast.warning('Arrêtez la lecture', { unique: true });
+    });
+    expect(second).toBe(first);
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+
+    act(() => {
+      vi.advanceTimersByTime(4000);
+    });
+    expect(screen.queryByRole('status')).toBeNull();
+    act(() => {
+      toast.warning('Arrêtez la lecture', { unique: true });
+    });
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+  });
 });

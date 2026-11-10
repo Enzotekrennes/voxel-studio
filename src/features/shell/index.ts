@@ -1,9 +1,11 @@
 /**
  * Public API of the editor shell: the `EditorShell` component that lays out the editor,
  * the file-action extension point of its top bar, and the shortcut list of the help
- * dialog. Other features import from here only.
+ * dialog, and the step timeline given to its `timeline` slot. Other features import from
+ * here only.
  */
 export { EditorShell, type EditorShellProps } from './EditorShell';
+export { Timeline } from './timeline/Timeline';
 export {
   FILE_ACTION_DESCRIPTIONS,
   type FileActionContext,

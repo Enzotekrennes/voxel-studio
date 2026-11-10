@@ -86,6 +86,14 @@ export const GRADIENT_TEXTURE_SIZE = 256;
 export const CURSOR_FILL_OPACITY = 0.5;
 
 /**
+ * Opacity of the dark shade laid over the voxel the Remove tool targets. The delete
+ * outline color alone vanishes on a red voxel (1.5:1 on pure red); darkening the voxel
+ * by about half brings the red line back above 4:1 on red voxels, while the dark outer
+ * line (7:1 with the red one) keeps the outline readable on light voxels.
+ */
+export const CURSOR_DELETE_SHADE_OPACITY = 0.55;
+
+/**
  * Edge length of the previewed voxel, in voxels. Slightly more than 1 so that, when it
  * covers an existing voxel (Paint), its faces do not flicker against the voxel's own.
  */

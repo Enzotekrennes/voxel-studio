@@ -21,10 +21,27 @@
   height: 100%;
 }
 
-/* Keyboard focus ring drawn inside the canvas: the viewport clips what overflows it. */
+/*
+ * Keyboard focus ring of the canvas, drawn inside the viewport (which clips what
+ * overflows it) as two rings: the focus blue on the outside, against the panels, and a
+ * dark ring on the inside, against the scene. The blue alone vanishes on the light table
+ * (1.1:1); the dark ring keeps 8.6:1 or more there, the blue keeps 7.2:1 or more on the
+ * dark backdrop and 8.3:1 against the panels, and the two rings contrast 9.1:1 with each
+ * other, so one of them always stands out, over a voxel of any color too. A canvas cannot show an inset shadow
+ * over its own pixels, hence the overlay drawn above it.
+ */
 .viewport__canvas:focus-visible {
-  outline: var(--focus-ring-width) solid var(--color-focus);
-  outline-offset: calc(-1 * var(--focus-ring-width));
+  outline: none;
+}
+
+.viewport:has(> .viewport__canvas:focus-visible)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  box-shadow:
+    inset 0 0 0 var(--focus-ring-width) var(--color-focus),
+    inset 0 0 0 calc(2 * var(--focus-ring-width)) var(--color-focus-contrast);
+  pointer-events: none;
 }
 
 /* WebGL 2 unavailable: a centered message replaces the canvas. */

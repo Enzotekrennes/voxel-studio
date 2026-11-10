@@ -1,6 +1,7 @@
 /**
  * Top bar of the editor: product name, scene and file actions, undo and redo, PNG
- * capture and shortcut help. Exposes `TopBar`. Undo and redo act on the editing store;
+ * capture and shortcut help. Exposes `TopBar`. Undo and redo act on the editing store
+ * and are disabled while editing is locked (step replay);
  * file actions come from the `FileActions` extension point and are disabled when absent.
  */
 import { Button, MenuButton, type MenuItem } from '../../components/ui';
@@ -12,6 +13,7 @@ import {
   type FileActionId,
   type FileActions,
 } from './file-actions';
+import { editLockMessage } from './edit-lock';
 
 /** Props of {@link TopBar}. */
 export interface TopBarProps {
@@ -46,6 +48,8 @@ export function TopBar({
 }: TopBarProps) {
   const canUndo = useEditingStore((state) => state.canUndo);
   const canRedo = useEditingStore((state) => state.canRedo);
+  const editLock = useEditingStore((state) => state.editLock);
+  const lockReason = editLock === null ? undefined : editLockMessage(editLock);
 
   /** Props of a button bound to a file action, enabled only when it has a handler. */
   const fileButton = (id: FileActionId) => {
@@ -126,8 +130,8 @@ export function TopBar({
           variant="ghost"
           labelVisibility="hidden"
           shortcut="Ctrl+Z"
-          disabled={!canUndo}
-          disabledReason="Rien à annuler"
+          disabled={!canUndo || editLock !== null}
+          disabledReason={lockReason ?? 'Rien à annuler'}
           onClick={() => {
             editingStore.getState().undo();
           }}
@@ -138,8 +142,8 @@ export function TopBar({
           variant="ghost"
           labelVisibility="hidden"
           shortcut="Ctrl+Y"
-          disabled={!canRedo}
-          disabledReason="Rien à rétablir"
+          disabled={!canRedo || editLock !== null}
+          disabledReason={lockReason ?? 'Rien à rétablir'}
           onClick={() => {
             editingStore.getState().redo();
           }}

@@ -2,7 +2,8 @@
  * Keyboard shortcuts owned by the editor shell (new scene, open, save, shortcut help)
  * and the list of every shortcut shown in the "Raccourcis" dialog.
  * Exposes `matchShellShortcut`, `attachShellShortcuts` and `SHORTCUT_GROUPS`. Tool,
- * undo and redo shortcuts are run by the editing feature, not here.
+ * undo and redo shortcuts are run by the editing feature, the "next step" shortcut by
+ * the steps feature and the keys of the step strip by the timeline, not here.
  */
 import { isTypingTarget } from '../editing';
 
@@ -105,6 +106,15 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
       { keys: 'Clic droit glissé', action: 'Tourner autour de la scène' },
       { keys: 'Clic milieu ou Maj+clic droit glissé', action: 'Déplacer la vue' },
       { keys: 'Molette', action: 'Zoomer' },
+    ],
+  },
+  {
+    title: 'Étapes',
+    entries: [
+      { keys: 'N', action: "Passer à l'étape suivante (nouvelle étape)" },
+      { keys: 'Espace (frise)', action: 'Lire ou mettre en pause la relecture' },
+      { keys: '← → (frise)', action: "Afficher l'étape précédente ou suivante" },
+      { keys: 'Début, Fin (frise)', action: 'Afficher la première ou la dernière étape' },
     ],
   },
   {

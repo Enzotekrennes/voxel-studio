@@ -1,6 +1,6 @@
 /**
  * Public API of the generic interface components: buttons, tool buttons, menu, tooltip,
- * dialog, fields, icons and temporary messages. They hold no editor logic and take every
+ * dialog, fields, drop-down list, icons and temporary messages. They hold no editor logic and take every
  * visual value from the design tokens.
  */
 export {
@@ -30,6 +30,7 @@ export {
   type ToastOptions,
   type ToastTone,
 } from './toast';
+export { Select, type SelectOption, type SelectProps } from './Select';
 export { ToastRegion } from './ToastRegion';
 export { ToolButton, type ToolButtonProps } from './ToolButton';
 export { Tooltip, type TooltipPlacement, type TooltipProps } from './Tooltip';

@@ -1,7 +1,8 @@
 /**
  * Component tests of the editor shell, with the 3D view replaced by a stub (the test DOM
  * has no WebGL): first scene, tools, palette, "Nouvelle scène" dialog, undo/redo
- * buttons, shortcut help, file-action extension point and narrow-window message.
+ * buttons, shortcut help, file-action extension point, narrow-window message, and the
+ * step timeline with the editing lock it drives.
  */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -9,14 +10,20 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { clearToasts } from '../../components/ui';
 import { editingStore } from '../editing';
 import { createCommand, type Scene } from '../scene';
+import { stepsStore } from '../steps';
 import type { ViewportEngine, ViewportProps } from '../viewport';
 
 import { EditorShell } from './EditorShell';
 import type { FileActionContext } from './file-actions';
 import { stubBrowser } from './test-support';
+import { Timeline } from './timeline/Timeline';
 
 /** Calls made by the shell to the stub engine of the viewport. */
-const engineCalls = vi.hoisted(() => ({ rebuildAllChunks: 0, mounts: 0 }));
+const engineCalls = vi.hoisted(() => ({
+  rebuildAllChunks: 0,
+  mounts: 0,
+  maxVisibleStep: 0,
+}));
 
 vi.mock('../viewport', async (importOriginal) => {
   const { useEffect } = await import('react');
@@ -32,6 +39,9 @@ vi.mock('../viewport', async (importOriginal) => {
         setCursor: () => undefined,
         syncChunks: () => undefined,
         onCameraChange: () => () => undefined,
+        setMaxVisibleStep: (step: number) => {
+          engineCalls.maxVisibleStep = step;
+        },
         rebuildAllChunks: () => {
           engineCalls.rebuildAllChunks += 1;
         },
@@ -54,13 +64,33 @@ function openScene(): Scene {
   return scene;
 }
 
+/**
+ * Lays one voxel at a ground cell of the open scene, at the current step, as a click
+ * with the Add tool would.
+ *
+ * @param x - Column on the x axis.
+ * @param z - Column on the z axis.
+ */
+function layVoxel(x: number, z: number): void {
+  const scene = openScene();
+  act(() => {
+    editingStore
+      .getState()
+      .execute(
+        createCommand(scene.grid, [{ x, y: 0, z, color: 5, step: scene.currentStep }]),
+      );
+  });
+}
+
 beforeEach(() => {
   stubBrowser(true);
   editingStore.getState().closeScene();
+  stepsStore.getState().setPlaybackSpeed(1);
   editingStore.getState().setActiveTool('add');
   editingStore.getState().setActiveColor(1);
   engineCalls.rebuildAllChunks = 0;
   engineCalls.mounts = 0;
+  engineCalls.maxVisibleStep = 0;
 });
 
 afterEach(() => {
@@ -408,5 +438,171 @@ describe('top bar', () => {
     expect(dialog).toHaveTextContent('Ctrl+Alt+N');
     fireEvent.click(screen.getByRole('button', { name: 'Fermer' }));
     expect(dialog).not.toHaveAttribute('open');
+  });
+});
+
+describe('step timeline', () => {
+  test('starts with one empty step, its help, and refuses a new step while it is empty', () => {
+    render(<EditorShell timeline={<Timeline />} />);
+
+    const strip = screen.getByRole('listbox', { name: 'Étapes' });
+    expect(within(strip).getAllByRole('option')).toHaveLength(1);
+    expect(
+      within(strip).getByRole('option', { name: 'Étape 1, en cours, vide' }),
+    ).toHaveAttribute('aria-selected', 'true');
+    const timeline = screen.getByRole('contentinfo');
+    expect(timeline).toHaveTextContent('Étape 1 / 1 · 0 voxel');
+    expect(timeline).toHaveTextContent(
+      "Posez des voxels : ils appartiennent à l'étape 1. N passe à l'étape suivante.",
+    );
+    expect(screen.getByRole('button', { name: 'Lire' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+
+    fireEvent.keyDown(window, { key: 'n' });
+    fireEvent.click(screen.getByRole('button', { name: 'Étape suivante' }));
+    // Pressed twice, shown once.
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      "L'étape en cours est vide : posez au moins un voxel avant de passer à la suivante.",
+    );
+  });
+
+  test('lays voxels, adds a step with N, and counts the voxels per step', () => {
+    render(<EditorShell timeline={<Timeline />} />);
+    layVoxel(1, 1);
+    fireEvent.keyDown(window, { key: 'n' });
+    layVoxel(2, 1);
+    layVoxel(3, 1);
+
+    const strip = screen.getByRole('listbox', { name: 'Étapes' });
+    expect(
+      within(strip)
+        .getAllByRole('option')
+        .map((option) => option.getAttribute('aria-label')),
+    ).toEqual(['Étape 1, 1 voxel', 'Étape 2, en cours, 2 voxels']);
+    expect(screen.getByRole('contentinfo')).toHaveTextContent('Étape 2 / 2 · 3 voxels');
+    expect(openScene().grid.getVoxel(2, 0, 1).step).toBe(2);
+  });
+
+  test('shows an earlier step, locks editing and says how to edit again', () => {
+    render(<EditorShell timeline={<Timeline />} />);
+    layVoxel(1, 1);
+    fireEvent.click(screen.getByRole('button', { name: 'Étape suivante' }));
+    layVoxel(2, 1);
+
+    fireEvent.click(screen.getByRole('option', { name: 'Étape 1, 1 voxel' }));
+
+    expect(engineCalls.maxVisibleStep).toBe(1);
+    expect(
+      screen.getByRole('option', { name: 'Étape 2, en cours, 1 voxel, masquée' }),
+    ).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByRole('contentinfo')).toHaveTextContent(
+      'Étape 1 / 2 · 1 voxel · Relecture, édition bloquée',
+    );
+    const reason = 'Revenez à la dernière étape pour modifier la scène.';
+    const add = screen.getByRole('button', { name: 'Ajouter' });
+    expect(add).toHaveAttribute('aria-disabled', 'true');
+    expect(add).toHaveAccessibleDescription(`Ajouter · ${reason} A`);
+    expect(screen.getByRole('main')).toHaveAccessibleDescription(
+      expect.stringContaining(reason) as string,
+    );
+    expect(screen.getByRole('button', { name: 'Annuler' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    expect(screen.getByRole('button', { name: 'Étape suivante' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+
+    // A burst of refused clicks in the viewport shows the message once.
+    act(() => {
+      editingStore.getState().notifyEditRefused();
+      editingStore.getState().notifyEditRefused();
+    });
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+    expect(screen.getByRole('status')).toHaveTextContent(reason);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Aller à la fin' }));
+    expect(add).not.toHaveAttribute('aria-disabled');
+    expect(engineCalls.maxVisibleStep).not.toBe(1);
+  });
+
+  test('moves between steps with the arrows and plays or pauses with Space', () => {
+    render(<EditorShell timeline={<Timeline />} />);
+    layVoxel(1, 1);
+    fireEvent.keyDown(window, { key: 'n' });
+    layVoxel(2, 1);
+    fireEvent.keyDown(window, { key: 'n' });
+    layVoxel(3, 1);
+
+    const last = screen.getByRole('option', { name: /^Étape 3,/ });
+    expect(last).toHaveAttribute('tabindex', '0');
+    act(() => {
+      last.focus();
+    });
+    fireEvent.keyDown(last, { key: 'ArrowLeft' });
+    expect(stepsStore.getState().viewedStep).toBe(2);
+    const second = screen.getByRole('option', { name: /^Étape 2,/ });
+    expect(second).toHaveFocus();
+    fireEvent.keyDown(second, { key: 'Home' });
+    expect(stepsStore.getState().viewedStep).toBe(1);
+    const first = screen.getByRole('option', { name: /^Étape 1,/ });
+    fireEvent.keyDown(first, { key: 'ArrowLeft' });
+    expect(stepsStore.getState().viewedStep).toBe(1);
+
+    fireEvent.keyDown(first, { key: ' ' });
+    expect(stepsStore.getState().playing).toBe(true);
+    expect(screen.getByRole('button', { name: 'Pause' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ajouter' })).toHaveAccessibleDescription(
+      'Ajouter · Arrêtez la lecture pour modifier la scène. A',
+    );
+    fireEvent.keyDown(first, { key: ' ' });
+    expect(stepsStore.getState().playing).toBe(false);
+    expect(screen.getByRole('button', { name: 'Lire' })).toBeInTheDocument();
+  });
+
+  test('plays up to the last step at the chosen speed, then allows editing again', () => {
+    vi.useFakeTimers();
+    try {
+      render(<EditorShell timeline={<Timeline />} />);
+      layVoxel(1, 1);
+      fireEvent.keyDown(window, { key: 'n' });
+      layVoxel(2, 1);
+      fireEvent.keyDown(window, { key: 'n' });
+      layVoxel(3, 1);
+
+      fireEvent.change(screen.getByRole('combobox', { name: 'Vitesse de lecture' }), {
+        target: { value: '2' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Lire' }));
+      expect(stepsStore.getState().viewedStep).toBe(1);
+      act(() => {
+        vi.advanceTimersByTime(250);
+      });
+      expect(stepsStore.getState().viewedStep).toBe(2);
+      act(() => {
+        vi.advanceTimersByTime(250);
+      });
+      expect(stepsStore.getState()).toMatchObject({ viewedStep: 3, playing: false });
+      expect(screen.getByRole('button', { name: 'Ajouter' })).not.toHaveAttribute(
+        'aria-disabled',
+      );
+      expect(
+        screen.getByText('Lecture terminée : toutes les étapes sont affichées.'),
+      ).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('lists the step shortcuts in the help', () => {
+    render(<EditorShell timeline={<Timeline />} />);
+    fireEvent.keyDown(window, { key: '?' });
+    const dialog = screen.getByRole('dialog', { name: 'Raccourcis' });
+    expect(dialog).toHaveTextContent('Espace (frise)');
+    expect(dialog).toHaveTextContent("Passer à l'étape suivante");
   });
 });

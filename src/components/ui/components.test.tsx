@@ -1,6 +1,6 @@
 /**
  * Behavior tests of the generic components: disabled and loading buttons, tooltips,
- * number field keys, menu keyboard navigation and field errors.
+ * number field keys, menu keyboard navigation, field errors and drop-down list.
  */
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
@@ -9,6 +9,7 @@ import { describe, expect, test, vi } from 'vitest';
 import { Button } from './Button';
 import { NumberField, TextField } from './Field';
 import { MenuButton } from './Menu';
+import { Select } from './Select';
 import { ToolButton } from './ToolButton';
 
 describe('Button', () => {
@@ -208,5 +209,27 @@ describe('MenuButton', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Exporter' }));
     expect(screen.queryByRole('menu')).toBeNull();
+  });
+});
+
+describe('Select', () => {
+  test('is named by its hidden label and reports the chosen value', () => {
+    const onChange = vi.fn();
+    render(
+      <Select
+        label="Vitesse de lecture"
+        labelHidden
+        options={[
+          { value: '1', label: '1×' },
+          { value: '2', label: '2×' },
+        ]}
+        value="1"
+        onChange={onChange}
+      />,
+    );
+    const list = screen.getByRole('combobox', { name: 'Vitesse de lecture' });
+    expect(list).toHaveValue('1');
+    fireEvent.change(list, { target: { value: '2' } });
+    expect(onChange).toHaveBeenCalledWith('2');
   });
 });

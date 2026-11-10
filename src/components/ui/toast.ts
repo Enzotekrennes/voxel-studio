@@ -27,6 +27,12 @@ export interface ToastOptions {
    * messages disappear after a few seconds unless this is set.
    */
   readonly persistent?: boolean;
+  /**
+   * Shows the message only if the same text with the same status is not already on
+   * screen; otherwise the call returns the id of the message already shown. Use it for
+   * messages a repeated gesture can trigger in bursts (clicks refused during a replay).
+   */
+  readonly unique?: boolean;
 }
 
 /** A message on screen. */
@@ -53,6 +59,12 @@ let lastToastId = 0;
 
 /** Adds a message and drops the oldest ones beyond the visible limit. */
 function showToast(tone: ToastTone, message: string, options: ToastOptions = {}): number {
+  if (options.unique === true) {
+    const shown = toastStore
+      .getState()
+      .toasts.find((existing) => existing.tone === tone && existing.message === message);
+    if (shown !== undefined) return shown.id;
+  }
   lastToastId += 1;
   const created: Toast = {
     id: lastToastId,

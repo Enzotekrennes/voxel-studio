@@ -77,7 +77,7 @@ export async function openEditor(page: Page): Promise<Locator> {
   await page.goto('/');
   await page.addStyleTag({
     content:
-      '.viewport-hint, .toast-region { visibility: hidden !important; } canvas { outline: none !important; }',
+      '.viewport-hint, .toast-region { visibility: hidden !important; } canvas { outline: none !important; } .viewport::after { display: none !important; }',
   });
   const canvas = page.locator('canvas');
   await expect.poll(() => countDistinctColors(page, canvas)).toBeGreaterThan(200);

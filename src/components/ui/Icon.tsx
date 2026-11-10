@@ -5,7 +5,10 @@
  */
 import type { ReactElement } from 'react';
 
-/** Path data of each icon, in a 20 × 20 view box. */
+/**
+ * Path data of each icon, in a 20 × 20 view box. The transport icons of the step
+ * timeline (`toStart` to `toEnd`) move the replay; `addStep` creates a build step.
+ */
 const ICON_PATHS = {
   newScene: ['M5 2.75h6.5L15 6.25v11H5z', 'M11.25 2.75v3.5H15', 'M10 9v5M7.5 11.5h5'],
   open: [
@@ -44,6 +47,17 @@ const ICON_PATHS = {
     'M8.75 11.25 16.25 3.75a1.4 1.4 0 0 1 2 2l-7.5 7.5',
     'M7.75 10.5c-1.8-.3-3.5 1-3.75 2.75-.15 1.1-.55 2.1-1.25 2.95 2.2.6 4.9.15 6.1-1.55.8-1.15.55-2.85-1.1-4.15z',
   ],
+  toStart: [
+    'M4.25 4.5v11',
+    'M10.25 5.25 6.25 10l4 4.75z',
+    'M15.75 5.25 11.75 10l4 4.75z',
+  ],
+  previousStep: ['M5.75 4.5v11', 'M14.75 4.75v10.5L8 10z'],
+  play: ['M6.5 4.25v11.5L15.5 10z'],
+  pause: ['M7.25 4.5v11M12.75 4.5v11'],
+  nextStepView: ['M14.25 4.5v11', 'M5.25 4.75v10.5L12 10z'],
+  toEnd: ['M15.75 4.5v11', 'M9.75 5.25 13.75 10l-4 4.75z', 'M4.25 5.25 8.25 10l-4 4.75z'],
+  addStep: ['M10 4.25v11.5M4.25 10h11.5'],
   chevronDown: ['M6 8l4 4 4-4'],
   close: ['M5.5 5.5l9 9M14.5 5.5l-9 9'],
   keyboard: [

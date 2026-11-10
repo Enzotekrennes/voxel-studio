@@ -1,6 +1,7 @@
 /**
  * Hover cursor of the editing view: a translucent voxel previewing a color, surrounded by
- * a double outline readable on any voxel color, drawn around one grid cell.
+ * a double outline readable on any voxel color, drawn around one grid cell. A voxel about
+ * to be removed is shaded dark and outlined in the delete color.
  * Exposes `createVoxelCursor`, the `VoxelCursor` it returns and the `CursorAppearance`
  * that describes what to show. It only draws: which cell and which look a tool wants is
  * decided by the editing feature.
@@ -20,6 +21,7 @@ import {
 import type { RgbaColor, Vec3 } from '../scene';
 
 import {
+  CURSOR_DELETE_SHADE_OPACITY,
   CURSOR_FILL_OPACITY,
   CURSOR_FILL_SCALE,
   CURSOR_INNER_OUTLINE_SCALE,
@@ -33,12 +35,13 @@ export interface CursorAppearance {
   readonly cell: Vec3;
   /**
    * Color of the translucent voxel previewed in the cell (alpha ignored), or `null` to
-   * show the outline alone.
+   * show the outline alone. Ignored with the `delete` outline, which shades the cell.
    */
   readonly fill: RgbaColor | null;
   /**
    * `default`: double light and dark outline. `delete`: the inner line takes the delete
-   * color, to mark a voxel about to be removed.
+   * color and the cell is shaded dark, to mark a voxel about to be removed in a way that
+   * reads on any voxel color, red included.
    */
   readonly outline: 'default' | 'delete';
 }
@@ -107,14 +110,19 @@ export function createVoxelCursor(colors: SceneColors): VoxelCursor {
 
   const defaultInner = new Color(colors.cursorInner);
   const deleteInner = new Color(colors.cursorDelete);
+  const deleteShade = new Color(colors.cursorOuter);
 
   return {
     object,
     show({ cell, fill: fillColor, outline }) {
       // The unit box is centered on its origin; a cell spans from its position to +1.
       object.position.set(cell.x + 0.5, cell.y + 0.5, cell.z + 0.5);
-      fill.visible = fillColor !== null;
-      if (fillColor !== null) {
+      const deleting = outline === 'delete';
+      fill.visible = deleting || fillColor !== null;
+      fillMaterial.opacity = deleting ? CURSOR_DELETE_SHADE_OPACITY : CURSOR_FILL_OPACITY;
+      if (deleting) {
+        fillMaterial.color.copy(deleteShade);
+      } else if (fillColor !== null) {
         fillMaterial.color.setRGB(
           fillColor.r / CHANNEL_MAX,
           fillColor.g / CHANNEL_MAX,
@@ -122,7 +130,7 @@ export function createVoxelCursor(colors: SceneColors): VoxelCursor {
           SRGBColorSpace,
         );
       }
-      innerMaterial.color.copy(outline === 'delete' ? deleteInner : defaultInner);
+      innerMaterial.color.copy(deleting ? deleteInner : defaultInner);
       object.visible = true;
     },
     hide() {
