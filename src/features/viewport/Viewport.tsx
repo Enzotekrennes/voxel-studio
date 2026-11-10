@@ -1,0 +1,68 @@
+/**
+ * React mount point of the 3D viewport: a canvas driven by `ViewportEngine`, or a
+ * message when the browser has no WebGL 2. Holds no rendering logic.
+ */
+import { useEffect, useRef, useState } from 'react';
+
+import type { Scene } from '../scene';
+
+import './viewport.css';
+import { ViewportEngine } from './viewport-engine';
+import { isWebGL2Available } from './webgl-support';
+
+/** Props of {@link Viewport}. */
+export interface ViewportProps {
+  /**
+   * Scene to display. The engine is created for this object: pass a new scene object to
+   * show another scene, keep the same one across renders otherwise.
+   */
+  readonly scene: Scene;
+}
+
+/**
+ * Shows a scene in 3D, filling its parent element, with an orbit camera.
+ * Creates the engine when mounted, keeps it sized to the element, and disposes of it
+ * when unmounted or when the scene object changes.
+ *
+ * @param props - See {@link ViewportProps}.
+ * @returns The viewport, or a message in French when WebGL 2 is unavailable.
+ */
+export function Viewport({ scene }: ViewportProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [webglAvailable] = useState(isWebGL2Available);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    const canvas = canvasRef.current;
+    if (container === null || canvas === null) return;
+
+    const engine = new ViewportEngine(canvas, scene);
+    const resizeObserver = new ResizeObserver(() => {
+      engine.resize(container.clientWidth, container.clientHeight);
+    });
+    resizeObserver.observe(container);
+
+    return () => {
+      resizeObserver.disconnect();
+      engine.dispose();
+    };
+  }, [scene]);
+
+  if (!webglAvailable) {
+    return (
+      <div className="viewport viewport--unavailable" role="alert">
+        <p className="viewport__message">
+          Ce navigateur ne peut pas afficher la 3D (WebGL 2 désactivé ou absent). Essayez
+          une version récente de Chrome, Firefox ou Edge.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div ref={containerRef} className="viewport">
+      <canvas ref={canvasRef} className="viewport__canvas" />
+    </div>
+  );
+}

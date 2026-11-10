@@ -1,0 +1,42 @@
+/*
+ * Layout of the 3D viewport: the canvas fills the element that hosts the viewport.
+ * The scene itself (backdrop, table, voxels) is drawn by the engine, not styled here.
+ */
+
+.viewport {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  /* Shown until the first frame is drawn; same color as the edge of the 3D backdrop. */
+  background: var(--scene-backdrop-edge);
+}
+
+/* Absolutely positioned so the drawing buffer size never feeds back into the layout. */
+.viewport__canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* WebGL 2 unavailable: a centered message replaces the canvas. */
+.viewport--unavailable {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-6);
+  box-sizing: border-box;
+  background: var(--color-bg);
+}
+
+.viewport__message {
+  max-width: var(--size-text-max);
+  margin: 0;
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: var(--font-size-md);
+  line-height: var(--line-height-body);
+  text-align: center;
+}

@@ -1,18 +1,18 @@
 /**
  * Component test of the application root: checks what a visitor sees on first load.
+ * The simulated browser has no WebGL 2, so this covers the fallback message.
  */
 import { render, screen } from '@testing-library/react';
 import { expect, test } from 'vitest';
 
 import { App } from './App';
 
-test('shows the product name as the main heading and the French description', () => {
+test('explains in French that 3D is unavailable when the browser has no WebGL 2', () => {
   render(<App />);
 
-  expect(
-    screen.getByRole('heading', { level: 1, name: 'Voxel Studio' }),
-  ).toBeInTheDocument();
-  expect(screen.getByRole('main')).toHaveTextContent(
-    'Éditeur de voxels : construisez votre maquette étape par étape.',
+  expect(screen.getByRole('main')).toContainElement(screen.getByRole('alert'));
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Ce navigateur ne peut pas afficher la 3D (WebGL 2 désactivé ou absent). Essayez une version récente de Chrome, Firefox ou Edge.',
   );
+  expect(document.querySelector('canvas')).toBeNull();
 });
