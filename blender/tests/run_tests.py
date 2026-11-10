@@ -1,0 +1,399 @@
+"""Tests of the Voxel Studio import script, run inside Blender on the reference file.
+
+Run from the root of the repository; the exit code is non-zero if a test fails:
+
+    blender --background --python blender/tests/run_tests.py
+
+The reference file ``fixtures/three-steps.glb`` is written by the editor (see
+``scripts/generate-glb-fixture.test.mjs``): an 8x8x8 grid with step 1 in red (6x1x6 slab),
+step 2 in green (2x2x2 block) and step 3 in blue (one voxel). The other files the tests
+need are derived from it in a temporary folder.
+"""
+
+from __future__ import annotations
+
+import json
+import struct
+import sys
+import tempfile
+import unittest
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any
+
+import bpy
+from bpy_extras import anim_utils
+
+TESTS_FOLDER = Path(__file__).resolve().parent
+sys.path.insert(0, str(TESTS_FOLDER.parent))
+
+import voxel_studio_import as vsi  # noqa: E402 - needs the folder of the script on sys.path
+
+FIXTURE = TESTS_FOLDER / "fixtures" / "three-steps.glb"
+
+#: Centers of the three steps in Blender, in meters: the glTF translations of the nodes
+#: (0, 0.005, 0), (-0.01, 0.02, -0.01) and (-0.015, 0.035, -0.015) after the axis
+#: conversion of the importer, glTF (x, y, z) -> Blender (x, -z, y).
+STEP_CENTERS = {
+    1: (0.0, 0.0, 0.005),
+    2: (-0.01, 0.01, 0.02),
+    3: (-0.015, 0.015, 0.035),
+}
+
+#: Index of the dominant RGB channel of each step of the reference file.
+STEP_DOMINANT_CHANNEL = {1: 0, 2: 1, 3: 2}
+
+#: Tolerance on positions, in meters: glTF stores 32-bit floats.
+POSITION_TOLERANCE = 1e-6
+
+#: Header of a binary glTF file: magic, version, total length (little-endian uint32).
+GLB_HEADER = struct.Struct("<4sII")
+
+#: Header of a chunk of a binary glTF file: length of the data, type.
+GLB_CHUNK_HEADER = struct.Struct("<I4s")
+
+
+def write_glb_variant(destination: Path, edit_node: Callable[[dict[str, Any]], None]) -> Path:
+    """Write a copy of the reference file whose nodes went through `edit_node`.
+
+    Args:
+        destination: Path of the file to write.
+        edit_node: Called with each node of the glTF JSON, which it changes in place.
+
+    Returns:
+        `destination`.
+    """
+    data = FIXTURE.read_bytes()
+    magic, version, _ = GLB_HEADER.unpack_from(data, 0)
+    json_length, json_type = GLB_CHUNK_HEADER.unpack_from(data, GLB_HEADER.size)
+    json_start = GLB_HEADER.size + GLB_CHUNK_HEADER.size
+    document = json.loads(data[json_start : json_start + json_length])
+    for node in document["nodes"]:
+        edit_node(node)
+
+    json_bytes = json.dumps(document, separators=(",", ":")).encode()
+    # Chunks are aligned on 4 bytes; the JSON chunk is padded with spaces.
+    json_bytes += b" " * (-len(json_bytes) % 4)
+    other_chunks = data[json_start + json_length :]
+    total = json_start + len(json_bytes) + len(other_chunks)
+    destination.write_bytes(
+        GLB_HEADER.pack(magic, version, total)
+        + GLB_CHUNK_HEADER.pack(len(json_bytes), json_type)
+        + json_bytes
+        + other_chunks
+    )
+    return destination
+
+
+def scene_fingerprint() -> dict[str, Any]:
+    """Describe the Blender file closely enough to detect any leftover of an import.
+
+    Returns:
+        The names of all data-blocks per kind, the objects of each collection, and the
+        frame range, selection, active object and custom properties of the scene.
+    """
+    scene = bpy.context.scene
+    fingerprint: dict[str, Any] = {
+        prop.identifier: sorted(block.name for block in getattr(bpy.data, prop.identifier))
+        for prop in bpy.data.bl_rna.properties
+        if prop.type == "COLLECTION"
+    }
+    fingerprint["collection objects"] = {
+        collection.name: sorted(obj.name for obj in collection.objects)
+        for collection in [scene.collection, *bpy.data.collections]
+    }
+    fingerprint["frames"] = (scene.frame_start, scene.frame_end, scene.frame_current)
+    fingerprint["selection"] = sorted(obj.name for obj in scene.objects if obj.select_get())
+    active = bpy.context.view_layer.objects.active
+    fingerprint["active"] = active.name if active else None
+    fingerprint["scene properties"] = sorted(scene.keys())
+    return fingerprint
+
+
+def keyframes(obj: bpy.types.Object, data_path: str, index: int = 0) -> list[Any]:
+    """Return the keyframe points of one animated channel of an object, in time order.
+
+    Args:
+        obj: Animated object.
+        data_path: Animated property, such as ``"scale"``.
+        index: Component of the property for vectors.
+
+    Returns:
+        The keyframe points; empty if the channel is not animated.
+    """
+    animation = obj.animation_data
+    if animation is None or animation.action is None:
+        return []
+    channelbag = anim_utils.action_get_channelbag_for_slot(animation.action, animation.action_slot)
+    fcurve = channelbag.fcurves.find(data_path, index=index)
+    return list(fcurve.keyframe_points) if fcurve else []
+
+
+def step_objects() -> dict[int, bpy.types.Object]:
+    """Return the step objects of the import collection, by step number."""
+    collection = bpy.data.collections[vsi.COLLECTION_NAME]
+    return {obj[vsi.STEP_PROPERTY]: obj for obj in collection.objects if vsi.STEP_PROPERTY in obj}
+
+
+class ImportTestCase(unittest.TestCase):
+    """Base of the tests: each one starts from the factory scene of Blender."""
+
+    def setUp(self) -> None:
+        """Reset Blender to its default scene (cube, light, camera) and open a temp folder."""
+        bpy.ops.wm.read_factory_settings()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.temp_folder = Path(folder.name)
+
+    def assert_position(
+        self, actual: Sequence[float], expected: tuple[float, float, float]
+    ) -> None:
+        """Fail unless `actual` is `expected` within the position tolerance."""
+        for axis in range(3):
+            self.assertAlmostEqual(actual[axis], expected[axis], delta=POSITION_TOLERANCE)
+
+
+class ReferenceFileImportTest(ImportTestCase):
+    """Import of the three-step reference file with 12 frames per step."""
+
+    def setUp(self) -> None:
+        """Import the reference file."""
+        super().setUp()
+        self.summary = vsi.import_voxel_studio(FIXTURE, frames_per_step=12)
+
+    def test_imports_three_objects_with_their_step(self) -> None:
+        """Each step is one mesh object of the dedicated collection, named after its step."""
+        objects = step_objects()
+
+        self.assertEqual(self.summary.steps, (1, 2, 3))
+        self.assertEqual(sorted(objects), [1, 2, 3])
+        for step, obj in objects.items():
+            self.assertEqual(obj.type, "MESH")
+            self.assertEqual(obj.name, f"step_{step:04d}")
+            self.assertEqual([c.name for c in obj.users_collection], [vsi.COLLECTION_NAME])
+            self.assert_position(obj.location, STEP_CENTERS[step])
+        self.assertIn(vsi.COLLECTION_NAME, bpy.context.scene.collection.children)
+
+    def test_shared_material_renders_vertex_colors(self) -> None:
+        """One material for all steps, whose base color comes from the color attribute."""
+        objects = step_objects()
+        materials = {mat for obj in objects.values() for mat in obj.data.materials}
+
+        self.assertEqual([mat.name for mat in materials], [vsi.MATERIAL_NAME])
+        material = materials.pop()
+        shader = next(
+            node
+            for node in material.node_tree.nodes
+            if node.bl_idname == "ShaderNodeBsdfPrincipled"
+        )
+        sources = [link.from_node for link in shader.inputs["Base Color"].links]
+        self.assertEqual([node.bl_idname for node in sources], ["ShaderNodeVertexColor"])
+        self.assertTrue(shader.outputs["BSDF"].links, "the shader must reach the output")
+
+        for step, obj in objects.items():
+            attributes = obj.data.color_attributes
+            self.assertGreater(len(attributes), 0, f"step {step} has no color attribute")
+            # An empty layer name on the node means the render color attribute.
+            render_attribute = attributes[attributes.render_color_index]
+            self.assertIn(sources[0].layer_name, ("", render_attribute.name))
+            color = render_attribute.data[0].color
+            dominant = max(range(3), key=lambda channel, color=color: color[channel])
+            self.assertEqual(dominant, STEP_DOMINANT_CHANNEL[step])
+
+    def test_scale_keyframes_start_at_frames_1_13_25(self) -> None:
+        """Step n grows from scale 0 at 1 + 12 x (n - 1) to scale 1 twelve frames later."""
+        for step, obj in step_objects().items():
+            start = 1 + 12 * (step - 1)
+            for axis in range(3):
+                points = keyframes(obj, "scale", axis)
+                self.assertEqual([tuple(p.co) for p in points], [(start, 0.0), (start + 12, 1.0)])
+                self.assertEqual({p.interpolation for p in points}, {"CUBIC"})
+                self.assertEqual({p.easing for p in points}, {"EASE_OUT"})
+
+    def test_steps_are_hidden_before_their_start(self) -> None:
+        """A step is hidden in viewport and render until its start frame, visible after."""
+        for step, obj in step_objects().items():
+            start = 1 + 12 * (step - 1)
+            for data_path in ("hide_viewport", "hide_render"):
+                points = keyframes(obj, data_path)
+                self.assertEqual([tuple(p.co) for p in points], [(start - 1, 1.0), (start, 0.0)])
+                self.assertEqual({p.interpolation for p in points}, {"CONSTANT"})
+
+        scene = bpy.context.scene
+        second = step_objects()[2]
+        scene.frame_set(12)
+        self.assertTrue(second.hide_render and second.hide_viewport)
+        self.assertEqual(tuple(second.scale), (0.0, 0.0, 0.0))
+        scene.frame_set(19)
+        self.assertFalse(second.hide_render or second.hide_viewport)
+        self.assertTrue(0.0 < second.scale.x < 1.0)
+        scene.frame_set(25)
+        self.assertEqual(tuple(second.scale), (1.0, 1.0, 1.0))
+
+    def test_scene_ends_with_the_last_step(self) -> None:
+        """The scene runs from frame 1 to the end of the third step, and sits on frame 1."""
+        scene = bpy.context.scene
+
+        self.assertEqual(self.summary.frame_end, 37)
+        self.assertEqual((scene.frame_start, scene.frame_end, scene.frame_current), (1, 37, 1))
+
+    def test_target_has_one_location_keyframe_per_step(self) -> None:
+        """VS_Target is an empty keyed on the center of each step at the start of the step."""
+        target = bpy.data.objects[vsi.TARGET_NAME]
+
+        self.assertEqual(target.type, "EMPTY")
+        self.assertEqual([c.name for c in target.users_collection], [vsi.COLLECTION_NAME])
+        frames = [[p.co[0] for p in keyframes(target, "location", axis)] for axis in range(3)]
+        self.assertEqual(frames, [[1.0, 13.0, 25.0]] * 3)
+        for step, center in STEP_CENTERS.items():
+            position = [keyframes(target, "location", axis)[step - 1].co[1] for axis in range(3)]
+            self.assert_position(position, center)
+        self.assertEqual(keyframes(target, "scale"), [])
+
+    def test_importing_again_replaces_the_previous_import(self) -> None:
+        """A second import leaves no duplicate and keeps the target and the material."""
+        target = bpy.data.objects[vsi.TARGET_NAME]
+        material = bpy.data.materials[vsi.MATERIAL_NAME]
+        material.roughness = 0.25
+        before = scene_fingerprint()
+
+        vsi.import_voxel_studio(FIXTURE, frames_per_step=6)
+
+        after = scene_fingerprint()
+        after["frames"] = before["frames"] = None
+        self.assertEqual(after, before)
+        self.assertEqual(bpy.data.objects[vsi.TARGET_NAME], target)
+        self.assertEqual(bpy.data.materials[vsi.MATERIAL_NAME].roughness, 0.25)
+        self.assertEqual(step_objects()[1].data.materials[0], material)
+        self.assertEqual([p.co[0] for p in keyframes(target, "location")], [1.0, 7.0, 13.0])
+        self.assertEqual([p.co[0] for p in keyframes(step_objects()[3], "scale")], [13.0, 19.0])
+        self.assertEqual(bpy.context.scene.frame_end, 19)
+
+
+class StepNumberingTest(ImportTestCase):
+    """Scheduling of files whose step numbers have gaps."""
+
+    def test_gaps_in_step_numbers_are_skipped(self) -> None:
+        """Steps 1, 4 and 9 play back to back: the rank sets the start, not the number."""
+        renumbering = {1: 1, 2: 4, 3: 9}
+
+        def renumber(node: dict[str, Any]) -> None:
+            node["extras"]["step"] = renumbering[node["extras"]["step"]]
+
+        path = write_glb_variant(self.temp_folder / "gaps.glb", renumber)
+
+        summary = vsi.import_voxel_studio(path, frames_per_step=12)
+
+        self.assertEqual(summary.steps, (1, 4, 9))
+        starts = {step: keyframes(obj, "scale")[0].co[0] for step, obj in step_objects().items()}
+        self.assertEqual(starts, {1: 1.0, 4: 13.0, 9: 25.0})
+        self.assertEqual(step_objects()[9].name, "step_0009")
+        self.assertEqual(bpy.context.scene.frame_end, 37)
+
+    def test_start_frame_follows_the_rank(self) -> None:
+        """The start frame is 1 + frames per step x (rank - 1)."""
+        self.assertEqual(vsi.step_start_frame(1, 12), 1)
+        self.assertEqual(vsi.step_start_frame(3, 12), 25)
+        self.assertEqual(vsi.step_start_frame(4, 5), 16)
+
+
+class RejectedFileTest(ImportTestCase):
+    """Files and arguments that must be refused without touching the scene."""
+
+    def assert_rejected(self, path: Path, message: str, frames_per_step: int = 12) -> None:
+        """Fail unless the import raises `message` and leaves the Blender file unchanged."""
+        before = scene_fingerprint()
+
+        with self.assertRaisesRegex(vsi.VoxelStudioImportError, message):
+            vsi.import_voxel_studio(path, frames_per_step=frames_per_step)
+
+        self.assertEqual(scene_fingerprint(), before)
+
+    def test_file_without_step_is_rejected(self) -> None:
+        """A glTF file whose nodes have no `extras.step` gives an actionable error."""
+        path = write_glb_variant(self.temp_folder / "no-step.glb", lambda node: node.pop("extras"))
+
+        self.assert_rejected(path, "No build step found .* exported by Voxel Studio")
+
+    def test_file_without_step_keeps_a_previous_import(self) -> None:
+        """A rejected file does not remove or alter the import already in the scene."""
+        vsi.import_voxel_studio(FIXTURE, frames_per_step=12)
+        path = write_glb_variant(self.temp_folder / "no-step.glb", lambda node: node.pop("extras"))
+
+        self.assert_rejected(path, "No build step found")
+        self.assertEqual(sorted(step_objects()), [1, 2, 3])
+
+    def test_unreadable_file_is_rejected(self) -> None:
+        """A file that is not glTF gives an actionable error."""
+        path = self.temp_folder / "broken.glb"
+        path.write_bytes(b"not a glTF file")
+
+        self.assert_rejected(path, "Cannot read .* as a glTF file")
+
+    def test_missing_file_is_rejected(self) -> None:
+        """A path that does not exist is reported as such."""
+        self.assert_rejected(self.temp_folder / "missing.glb", "File not found")
+
+    def test_invalid_step_is_rejected(self) -> None:
+        """A step that is not a positive integer is refused."""
+
+        def zero_step(node: dict[str, Any]) -> None:
+            node["extras"]["step"] = 0
+
+        path = write_glb_variant(self.temp_folder / "zero.glb", zero_step)
+
+        self.assert_rejected(path, "invalid step")
+
+    def test_duplicate_step_is_rejected(self) -> None:
+        """Two objects with the same step are refused."""
+
+        def same_step(node: dict[str, Any]) -> None:
+            node["extras"]["step"] = 1
+
+        path = write_glb_variant(self.temp_folder / "duplicate.glb", same_step)
+
+        self.assert_rejected(path, "carried by two objects")
+
+    def test_frames_per_step_below_one_is_rejected(self) -> None:
+        """A step must last at least one frame."""
+        self.assert_rejected(FIXTURE, "Frames per step must be 1 or more", frames_per_step=0)
+
+
+class OperatorTest(ImportTestCase):
+    """The add-on entry points: registration and the File > Import operator."""
+
+    def setUp(self) -> None:
+        """Register the add-on."""
+        super().setUp()
+        vsi.register()
+        self.addCleanup(vsi.unregister)
+
+    def test_operator_imports_with_its_options(self) -> None:
+        """The operator runs the import with the chosen number of frames per step."""
+        result = bpy.ops.import_scene.voxel_studio(filepath=str(FIXTURE), frames_per_step=6)
+
+        self.assertEqual(result, {"FINISHED"})
+        self.assertEqual(sorted(step_objects()), [1, 2, 3])
+        self.assertEqual(bpy.context.scene.frame_end, 19)
+
+    def test_operator_cancels_on_a_rejected_file(self) -> None:
+        """A rejected file is reported as an error and the operator is cancelled."""
+        path = write_glb_variant(self.temp_folder / "no-step.glb", lambda node: node.pop("extras"))
+        before = scene_fingerprint()
+
+        # Blender turns an error report into an exception when the caller is a script.
+        with self.assertRaisesRegex(RuntimeError, "No build step found"):
+            bpy.ops.import_scene.voxel_studio(filepath=str(path))
+
+        self.assertEqual(scene_fingerprint(), before)
+
+
+def main() -> None:
+    """Run every test and exit Blender with 1 if any of them fails."""
+    suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    sys.exit(0 if result.wasSuccessful() else 1)
+
+
+if __name__ == "__main__":
+    main()

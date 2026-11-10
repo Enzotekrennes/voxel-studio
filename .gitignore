@@ -19,3 +19,8 @@ coverage/
 *.log
 .DS_Store
 Thumbs.db
+
+# Python tooling (blender/)
+.venv/
+__pycache__/
+.ruff_cache/

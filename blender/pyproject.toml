@@ -1,0 +1,31 @@
+[project]
+name = "voxel-studio-blender"
+version = "1.0.0"
+description = "Blender import script for Voxel Studio .glb exports, with its tests"
+readme = "README.md"
+# Blender 5.1 bundles Python 3.13; the script runs inside Blender, never from this environment.
+requires-python = ">=3.13"
+dependencies = []
+
+[dependency-groups]
+dev = ["ruff"]
+
+[tool.uv]
+# Tooling environment only: there is no package to build or install.
+package = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+# ANN stands in for a type checker: Blender ships no type stubs for bpy, so only the
+# presence of annotations on every signature is enforced.
+select = ["E", "F", "W", "I", "N", "UP", "B", "S", "SIM", "T20", "RUF", "D", "ANN"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.isort]
+# Provided by Blender at run time, not installed in the tooling environment.
+known-third-party = ["bpy", "bpy_extras"]
