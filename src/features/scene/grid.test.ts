@@ -272,7 +272,7 @@ describe('modified chunks', () => {
     { position: [48, 48, 32], neighbor: { cx: 1, cy: 1, cz: 0 } },
     { position: [48, 48, 63], neighbor: { cx: 1, cy: 1, cz: 2 } },
   ] as const)(
-    'a voxel on the chunk border at $position also flags the facing neighbor',
+    'a voxel on a chunk face at $position also flags the facing neighbor only',
     ({ position: [x, y, z], neighbor }) => {
       const grid = gridWithAllChunksAllocated();
 
@@ -285,17 +285,41 @@ describe('modified chunks', () => {
     },
   );
 
-  test('a voxel in a chunk corner flags the three facing neighbors, not the diagonals', () => {
+  test('a voxel on a chunk edge flags the two facing neighbors and the edge neighbor', () => {
     const grid = gridWithAllChunksAllocated();
 
-    grid.setVoxel(32, 32, 32, 3, 1);
+    grid.setVoxel(32, 63, 48, 3, 1);
 
     const dirty = grid.listDirtyChunks();
     expect(dirty).toHaveLength(4);
     expect(dirty).toContainEqual({ cx: 1, cy: 1, cz: 1 });
     expect(dirty).toContainEqual({ cx: 0, cy: 1, cz: 1 });
-    expect(dirty).toContainEqual({ cx: 1, cy: 0, cz: 1 });
-    expect(dirty).toContainEqual({ cx: 1, cy: 1, cz: 0 });
+    expect(dirty).toContainEqual({ cx: 1, cy: 2, cz: 1 });
+    expect(dirty).toContainEqual({ cx: 0, cy: 2, cz: 1 });
+  });
+
+  test('a voxel in a chunk corner flags the seven chunks that touch it', () => {
+    const grid = gridWithAllChunksAllocated();
+
+    grid.setVoxel(32, 32, 32, 3, 1);
+
+    const dirty = grid.listDirtyChunks();
+    expect(dirty).toHaveLength(8);
+    for (const cx of [0, 1]) {
+      for (const cy of [0, 1]) {
+        for (const cz of [0, 1]) expect(dirty).toContainEqual({ cx, cy, cz });
+      }
+    }
+  });
+
+  test('emptying a corner voxel flags the corner neighbor too', () => {
+    const grid = gridWithAllChunksAllocated();
+    grid.setVoxel(63, 63, 63, 3, 1);
+    grid.acknowledgeDirtyChunks(grid.listDirtyChunks());
+
+    grid.setVoxel(63, 63, 63, 0, 0);
+
+    expect(grid.listDirtyChunks()).toContainEqual({ cx: 2, cy: 2, cz: 2 });
   });
 
   test('emptying a border voxel flags the neighbor too', () => {

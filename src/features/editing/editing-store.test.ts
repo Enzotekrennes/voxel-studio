@@ -1,0 +1,191 @@
+/**
+ * Unit tests of the editing store: default tool and color, selection, session opening,
+ * and commands, undo and redo going through the store with their published state.
+ */
+import { describe, expect, test } from 'vitest';
+
+import { createCommand, createScene, type Scene } from '../scene';
+
+import { DEFAULT_ACTIVE_COLOR, DEFAULT_TOOL, createEditingStore } from './editing-store';
+
+/**
+ * Creates a store editing a new empty 8³ scene.
+ *
+ * @returns The store and its scene.
+ */
+function storeWithScene(): {
+  store: ReturnType<typeof createEditingStore>;
+  scene: Scene;
+} {
+  const store = createEditingStore();
+  const scene = createScene({ x: 8, y: 8, z: 8 });
+  store.getState().openScene(scene);
+  return { store, scene };
+}
+
+describe('tool and color', () => {
+  test('a new store has no session, the default tool and the default color', () => {
+    const state = createEditingStore().getState();
+
+    expect(state.session).toBeNull();
+    expect(state.activeTool).toBe(DEFAULT_TOOL);
+    expect(state.activeColor).toBe(DEFAULT_ACTIVE_COLOR);
+    expect(state.canUndo).toBe(false);
+    expect(state.canRedo).toBe(false);
+  });
+
+  test('selecting a tool and a color updates the state', () => {
+    const store = createEditingStore();
+
+    store.getState().setActiveTool('paint');
+    store.getState().setActiveColor(255);
+
+    expect(store.getState().activeTool).toBe('paint');
+    expect(store.getState().activeColor).toBe(255);
+  });
+
+  test.each([0, 256, -1, 1.5, Number.NaN])(
+    'rejects the active color %d and keeps the previous one',
+    (color) => {
+      const store = createEditingStore();
+      store.getState().setActiveColor(7);
+
+      expect(() => {
+        store.getState().setActiveColor(color);
+      }).toThrow(RangeError);
+      expect(store.getState().activeColor).toBe(7);
+    },
+  );
+});
+
+describe('session', () => {
+  test('opening a scene starts a session with an empty history and keeps the tool', () => {
+    const store = createEditingStore();
+    store.getState().setActiveTool('remove');
+    const scene = createScene({ x: 8, y: 8, z: 8 });
+
+    store.getState().openScene(scene);
+
+    expect(store.getState().session?.scene).toBe(scene);
+    expect(store.getState().canUndo).toBe(false);
+    expect(store.getState().activeTool).toBe('remove');
+  });
+
+  test('opening another scene drops the history of the previous one', () => {
+    const { store, scene } = storeWithScene();
+    store
+      .getState()
+      .execute(createCommand(scene.grid, [{ x: 0, y: 0, z: 0, color: 1, step: 1 }]));
+
+    store.getState().openScene(createScene({ x: 4, y: 4, z: 4 }));
+
+    expect(store.getState().canUndo).toBe(false);
+    expect(store.getState().undo()).toBe(false);
+    expect(scene.grid.voxelCount).toBe(1);
+  });
+
+  test('without a session, commands, undo and redo do nothing', () => {
+    const { store, scene } = storeWithScene();
+    const command = createCommand(scene.grid, [{ x: 0, y: 0, z: 0, color: 1, step: 1 }]);
+    store.getState().closeScene();
+    const { revision } = store.getState();
+
+    expect(store.getState().execute(command)).toBe(false);
+    expect(store.getState().undo()).toBe(false);
+    expect(store.getState().redo()).toBe(false);
+    expect(scene.grid.voxelCount).toBe(0);
+    expect(store.getState().revision).toBe(revision);
+  });
+});
+
+describe('commands, undo and redo', () => {
+  test('three actions undone three times then redone three times', () => {
+    const { store, scene } = storeWithScene();
+    const { grid } = scene;
+
+    store
+      .getState()
+      .execute(createCommand(grid, [{ x: 1, y: 0, z: 1, color: 4, step: 1 }]));
+    store
+      .getState()
+      .execute(createCommand(grid, [{ x: 1, y: 0, z: 1, color: 9, step: 1 }]));
+    store
+      .getState()
+      .execute(createCommand(grid, [{ x: 1, y: 0, z: 1, color: 0, step: 0 }]));
+    expect(grid.voxelCount).toBe(0);
+    expect(store.getState().canUndo).toBe(true);
+    expect(store.getState().canRedo).toBe(false);
+
+    expect(store.getState().undo()).toBe(true);
+    expect(grid.getColor(1, 0, 1)).toBe(9);
+    expect(store.getState().canRedo).toBe(true);
+    expect(store.getState().undo()).toBe(true);
+    expect(grid.getColor(1, 0, 1)).toBe(4);
+    expect(store.getState().undo()).toBe(true);
+    expect(grid.voxelCount).toBe(0);
+    expect(store.getState().canUndo).toBe(false);
+    expect(store.getState().undo()).toBe(false);
+
+    expect(store.getState().redo()).toBe(true);
+    expect(store.getState().redo()).toBe(true);
+    expect(store.getState().redo()).toBe(true);
+    expect(grid.voxelCount).toBe(0);
+    expect(store.getState().canRedo).toBe(false);
+    expect(store.getState().redo()).toBe(false);
+    expect(store.getState().undo()).toBe(true);
+    expect(grid.getColor(1, 0, 1)).toBe(9);
+  });
+
+  test('a new command after an undo empties the redo stack', () => {
+    const { store, scene } = storeWithScene();
+    const { grid } = scene;
+    store
+      .getState()
+      .execute(createCommand(grid, [{ x: 0, y: 0, z: 0, color: 1, step: 1 }]));
+    store.getState().undo();
+
+    store
+      .getState()
+      .execute(createCommand(grid, [{ x: 5, y: 0, z: 5, color: 2, step: 1 }]));
+
+    expect(store.getState().canRedo).toBe(false);
+    expect(store.getState().redo()).toBe(false);
+  });
+
+  test('the revision grows on each change of the grid, and only then', () => {
+    const { store, scene } = storeWithScene();
+    const seen: number[] = [];
+    store.subscribe((state, previous) => {
+      if (state.revision !== previous.revision) seen.push(state.revision);
+    });
+    const start = store.getState().revision;
+
+    store
+      .getState()
+      .execute(createCommand(scene.grid, [{ x: 0, y: 0, z: 0, color: 1, step: 1 }]));
+    store.getState().execute(createCommand(scene.grid, []));
+    store.getState().undo();
+    store.getState().undo();
+    store.getState().redo();
+    store.getState().setActiveTool('paint');
+
+    expect(seen).toEqual([start + 1, start + 2, start + 3]);
+  });
+
+  test('undo and redo are refused during a tool gesture', () => {
+    const { store, scene } = storeWithScene();
+    store
+      .getState()
+      .execute(createCommand(scene.grid, [{ x: 0, y: 0, z: 0, color: 1, step: 1 }]));
+
+    store.getState().setStrokeActive(true);
+    expect(store.getState().undo()).toBe(false);
+    expect(scene.grid.voxelCount).toBe(1);
+
+    store.getState().setStrokeActive(false);
+    expect(store.getState().undo()).toBe(true);
+    store.getState().setStrokeActive(true);
+    expect(store.getState().redo()).toBe(false);
+    expect(scene.grid.voxelCount).toBe(0);
+  });
+});

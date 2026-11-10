@@ -19,6 +19,9 @@ const TOKENS: Readonly<Record<string, string>> = {
   '--scene-light-key': '#fff4e6',
   '--scene-light-sky': '#e8eef5',
   '--scene-light-ground': '#7a6650',
+  '--scene-cursor-inner': '#ffffff',
+  '--scene-cursor-outer': '#111111',
+  '--scene-cursor-delete': '#f27a72',
 };
 
 /**
@@ -45,6 +48,20 @@ test('reads every scene color from the tokens, ignoring surrounding spaces', () 
   expect(colors.backdropCenter).toBe('#2b2724');
   expect(colors.axisY).toBe('#4fa65a');
   expect(colors.lightGround).toBe('#7a6650');
+  expect(colors.cursorDelete).toBe('#f27a72');
+});
+
+test('expands the short notation produced by the stylesheet minifier', () => {
+  const colors = readSceneColors(
+    elementWithTokens({
+      ...TOKENS,
+      '--scene-cursor-inner': '#fff',
+      '--scene-cursor-outer': '#1A2',
+    }),
+  );
+
+  expect(colors.cursorInner).toBe('#ffffff');
+  expect(colors.cursorOuter).toBe('#11AA22');
 });
 
 test('names the token when it is missing', () => {

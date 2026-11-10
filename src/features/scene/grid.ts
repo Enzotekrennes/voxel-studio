@@ -247,8 +247,9 @@ export class VoxelGrid {
    * @throws SceneError `OUT_OF_BOUNDS` when the position is outside the grid,
    *   `INVALID_COLOR_INDEX` or `INVALID_STEP` when the voxel is not storable.
    * @remarks When the cell actually changes, its chunk is flagged as modified, and so is
-   *   each already allocated chunk that touches the cell by a face, because the visible
-   *   faces of that neighbor depend on this cell. Writing the value a cell already holds
+   *   each already allocated chunk that touches the cell by a face, an edge or a corner:
+   *   the visible faces of a face neighbor depend on this cell, and so does the per-vertex
+   *   ambient occlusion of every chunk around it. Writing the value a cell already holds
    *   flags nothing.
    */
   setVoxel(x: number, y: number, z: number, color: number, step: number): void {
@@ -286,7 +287,7 @@ export class VoxelGrid {
     if (color === EMPTY_COLOR) this.filledCount -= 1;
 
     chunk.dirty = true;
-    this.flagFaceNeighbors(cx, cy, cz, x & CHUNK_MASK, y & CHUNK_MASK, z & CHUNK_MASK);
+    this.flagTouchingChunks(cx, cy, cz, x & CHUNK_MASK, y & CHUNK_MASK, z & CHUNK_MASK);
   }
 
   /**
@@ -439,10 +440,12 @@ export class VoxelGrid {
   }
 
   /**
-   * Flags the allocated chunks that share a face with a cell lying on the border of its
-   * chunk. Unallocated neighbors are skipped: they hold no voxel, so no face to update.
+   * Flags the allocated chunks that touch a cell lying on the border of its chunk, by a
+   * face, an edge or a corner. Edge and corner neighbors matter because the ambient
+   * occlusion of a vertex reads the cells diagonal to its face. Unallocated neighbors are
+   * skipped: they hold no voxel, so nothing to mesh again.
    */
-  private flagFaceNeighbors(
+  private flagTouchingChunks(
     cx: number,
     cy: number,
     cz: number,
@@ -450,12 +453,17 @@ export class VoxelGrid {
     ly: number,
     lz: number,
   ): void {
-    if (lx === 0) this.flagChunk(cx - 1, cy, cz);
-    if (lx === CHUNK_MASK) this.flagChunk(cx + 1, cy, cz);
-    if (ly === 0) this.flagChunk(cx, cy - 1, cz);
-    if (ly === CHUNK_MASK) this.flagChunk(cx, cy + 1, cz);
-    if (lz === 0) this.flagChunk(cx, cy, cz - 1);
-    if (lz === CHUNK_MASK) this.flagChunk(cx, cy, cz + 1);
+    const offsetsX = borderOffsets(lx);
+    const offsetsY = borderOffsets(ly);
+    const offsetsZ = borderOffsets(lz);
+    for (const dz of offsetsZ) {
+      for (const dy of offsetsY) {
+        for (const dx of offsetsX) {
+          if (dx === 0 && dy === 0 && dz === 0) continue;
+          this.flagChunk(cx + dx, cy + dy, cz + dz);
+        }
+      }
+    }
   }
 
   /** Flags a chunk as modified when it exists and is allocated. */
@@ -469,4 +477,15 @@ export class VoxelGrid {
 /** Index of a voxel position inside the arrays of the chunk that holds it. */
 function voxelLocalIndex(x: number, y: number, z: number): number {
   return chunkLocalIndex(x & CHUNK_MASK, y & CHUNK_MASK, z & CHUNK_MASK);
+}
+
+/**
+ * Lists the chunk offsets reached from a local coordinate on one axis: the chunk itself
+ * (0), plus the previous chunk when the cell is on the low border, or the next one when it
+ * is on the high border.
+ */
+function borderOffsets(local: number): readonly number[] {
+  if (local === 0) return [-1, 0];
+  if (local === CHUNK_MASK) return [0, 1];
+  return [0];
 }

@@ -1,6 +1,7 @@
 /**
  * React mount point of the 3D viewport: a canvas driven by `ViewportEngine`, or a
- * message when the browser has no WebGL 2. Holds no rendering logic.
+ * message when the browser has no WebGL 2. Holds no rendering logic; it hands the engine
+ * to its parent so that other features (editing tools) can drive it.
  */
 import { useEffect, useRef, useState } from 'react';
 
@@ -17,6 +18,12 @@ export interface ViewportProps {
    * show another scene, keep the same one across renders otherwise.
    */
   readonly scene: Scene;
+  /**
+   * Called with the engine once it is created, and with `null` just before it is disposed
+   * of (unmount or new scene). Never called when WebGL 2 is unavailable. Pass a stable
+   * function (`useCallback` or module level): a new function identity recreates the engine.
+   */
+  readonly onEngineChange?: (engine: ViewportEngine | null) => void;
 }
 
 /**
@@ -27,7 +34,7 @@ export interface ViewportProps {
  * @param props - See {@link ViewportProps}.
  * @returns The viewport, or a message in French when WebGL 2 is unavailable.
  */
-export function Viewport({ scene }: ViewportProps) {
+export function Viewport({ scene, onEngineChange }: ViewportProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [webglAvailable] = useState(isWebGL2Available);
@@ -42,12 +49,14 @@ export function Viewport({ scene }: ViewportProps) {
       engine.resize(container.clientWidth, container.clientHeight);
     });
     resizeObserver.observe(container);
+    onEngineChange?.(engine);
 
     return () => {
+      onEngineChange?.(null);
       resizeObserver.disconnect();
       engine.dispose();
     };
-  }, [scene]);
+  }, [scene, onEngineChange]);
 
   if (!webglAvailable) {
     return (

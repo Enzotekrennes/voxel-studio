@@ -81,3 +81,21 @@ export const AXIS_OPACITY = 0.7;
 
 /** Side in pixels of the generated gradient textures (backdrop, table fade): smooth enough once stretched. */
 export const GRADIENT_TEXTURE_SIZE = 256;
+
+/** Opacity of the voxel previewed by the hover cursor: the design asks for the active color at 50 %. */
+export const CURSOR_FILL_OPACITY = 0.5;
+
+/**
+ * Edge length of the previewed voxel, in voxels. Slightly more than 1 so that, when it
+ * covers an existing voxel (Paint), its faces do not flicker against the voxel's own.
+ */
+export const CURSOR_FILL_SCALE = 1.01;
+
+/** Edge length of the inner outline of the hover cursor, in voxels: just outside the preview. */
+export const CURSOR_INNER_OUTLINE_SCALE = 1.02;
+
+/**
+ * Edge length of the outer outline of the hover cursor, in voxels: far enough from the
+ * inner one for the two lines to read as a double outline at usual zoom levels.
+ */
+export const CURSOR_OUTER_OUTLINE_SCALE = 1.08;

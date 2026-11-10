@@ -2,8 +2,9 @@
  * Rendering engine of the editing view: owns the WebGL renderer, the orbit camera, the
  * stage and one mesh per voxel chunk, and keeps those meshes in step with the grid.
  * Exposes the `ViewportEngine` class. It is imperative on purpose and knows nothing about
- * React; `Viewport.tsx` mounts it in a canvas. Editing tools and ray picking are not
- * handled here.
+ * React; `Viewport.tsx` mounts it in a canvas. It converts a pointer position into a ray
+ * and draws the hover cursor it is given, but picking voxels and editing tools are not
+ * handled here: see the editing feature.
  */
 import {
   AgXToneMapping,
@@ -21,6 +22,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { ChunkCoord, Scene } from '../scene';
 
 import { meshChunk } from './chunk-mesher';
+import { pointerRay, type PointerRay } from './pointer-ray';
 import {
   CAMERA_FOV_DEGREES,
   CAMERA_MAX_DISTANCE_FACTOR,
@@ -36,6 +38,11 @@ import {
 } from './render-config';
 import { readSceneColors } from './scene-colors';
 import { createStage, type Stage } from './stage';
+import {
+  createVoxelCursor,
+  type CursorAppearance,
+  type VoxelCursor,
+} from './voxel-cursor';
 import {
   STEP_ATTRIBUTE,
   createVoxelMaterial,
@@ -59,12 +66,18 @@ const CAMERA_TARGET_HEIGHT_FACTOR = 0.25;
  * The left button is left free for the editing tools.
  */
 export class ViewportEngine {
-  private readonly scene: Scene;
+  /** Scene the engine draws. */
+  readonly scene: Scene;
+
+  /** Canvas the engine draws into; pointer listeners of the editing tools attach to it. */
+  readonly canvas: HTMLCanvasElement;
+
   private readonly renderer: WebGLRenderer;
   private readonly renderScene = new RenderScene();
   private readonly camera: PerspectiveCamera;
   private readonly controls: OrbitControls;
   private readonly stage: Stage;
+  private readonly cursor: VoxelCursor;
   private readonly voxelMaterial: VoxelMaterial = createVoxelMaterial();
   private readonly chunkMeshes = new Map<string, Mesh>();
   private frameRequest: number | null = null;
@@ -82,6 +95,7 @@ export class ViewportEngine {
    */
   constructor(canvas: HTMLCanvasElement, scene: Scene) {
     this.scene = scene;
+    this.canvas = canvas;
     const { size } = scene.grid;
     const largestSide = Math.max(size.x, size.y, size.z);
 
@@ -90,9 +104,12 @@ export class ViewportEngine {
     this.renderer.toneMapping = AgXToneMapping;
     this.renderer.toneMappingExposure = TONE_MAPPING_EXPOSURE;
 
-    this.stage = createStage(size, readSceneColors());
+    const colors = readSceneColors();
+    this.stage = createStage(size, colors);
     this.renderScene.background = this.stage.backdrop;
     this.renderScene.add(this.stage.group);
+    this.cursor = createVoxelCursor(colors);
+    this.renderScene.add(this.cursor.object);
 
     this.camera = new PerspectiveCamera(
       CAMERA_FOV_DEGREES,
@@ -174,6 +191,33 @@ export class ViewportEngine {
   }
 
   /**
+   * Computes the ray that goes from the camera through a pointer position, for picking.
+   *
+   * @param clientX - Pointer position from the left of the window, in CSS pixels (the
+   *   `clientX` of a pointer event).
+   * @param clientY - Pointer position from the top of the window, in CSS pixels.
+   * @returns The ray in scene units (1 unit = 1 voxel), for the current camera; `null`
+   *   when the canvas has no displayed size.
+   */
+  pointerRay(clientX: number, clientY: number): PointerRay | null {
+    // The camera may have moved since the last frame was drawn.
+    this.camera.updateMatrixWorld();
+    return pointerRay(this.camera, this.canvas.getBoundingClientRect(), clientX, clientY);
+  }
+
+  /**
+   * Shows the hover cursor on a cell, or hides it.
+   *
+   * @param appearance - Cell and look of the cursor; `null` hides it.
+   * @remarks Schedules a frame.
+   */
+  setCursor(appearance: CursorAppearance | null): void {
+    if (appearance === null) this.cursor.hide();
+    else this.cursor.show(appearance);
+    this.requestRender();
+  }
+
+  /**
    * Adapts the drawing buffer and the camera to the displayed size of the canvas.
    *
    * @param width - Displayed width of the canvas, in CSS pixels.
@@ -218,6 +262,7 @@ export class ViewportEngine {
     this.chunkMeshes.clear();
     this.voxelMaterial.material.dispose();
     this.stage.dispose();
+    this.cursor.dispose();
     this.renderScene.clear();
     this.renderer.dispose();
   }

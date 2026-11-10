@@ -1,0 +1,94 @@
+/**
+ * Keyboard shortcuts of the editing state: undo, redo and tool selection.
+ * Exposes `matchEditingShortcut` (which shortcut a key press is) and
+ * `attachEditingShortcuts` (listens to key presses and runs them on the editing store).
+ * Shortcuts of other features (steps, files) are not handled here.
+ */
+import type { StoreApi } from 'zustand/vanilla';
+
+import { editingStore, type EditingState } from './editing-store';
+import type { ToolId } from './tools';
+
+/** Key of each tool, from the toolbar of the design: Ajouter, Effacer (supprimer), Peindre. */
+const TOOL_KEYS: Readonly<Record<string, ToolId>> = { a: 'add', e: 'remove', p: 'paint' };
+
+/** An action of the editing state triggered from the keyboard. */
+export type EditingShortcut =
+  | { readonly kind: 'undo' }
+  | { readonly kind: 'redo' }
+  | { readonly kind: 'tool'; readonly tool: ToolId };
+
+/** The part of a keyboard event that identifies a shortcut. */
+export interface KeyPress {
+  /** Character or key name, as in `KeyboardEvent.key`. */
+  readonly key: string;
+  readonly ctrlKey: boolean;
+  /** Command key on macOS; accepted in place of Ctrl. */
+  readonly metaKey: boolean;
+  readonly shiftKey: boolean;
+  readonly altKey: boolean;
+}
+
+/**
+ * Identifies the editing shortcut of a key press.
+ *
+ * @param press - Key and modifiers pressed.
+ * @returns Undo for Ctrl+Z; redo for Ctrl+Shift+Z or Ctrl+Y; a tool for A (add),
+ *   E (remove) or P (paint) without modifier; `null` for anything else. Letters match in
+ *   either case, and Command replaces Ctrl on macOS.
+ */
+export function matchEditingShortcut(press: KeyPress): EditingShortcut | null {
+  const key = press.key.toLowerCase();
+  if (press.altKey) return null;
+
+  if (press.ctrlKey || press.metaKey) {
+    if (key === 'z') return { kind: press.shiftKey ? 'redo' : 'undo' };
+    if (key === 'y' && !press.shiftKey) return { kind: 'redo' };
+    return null;
+  }
+
+  // Object.hasOwn: a key named like an Object.prototype member must not match.
+  const tool = Object.hasOwn(TOOL_KEYS, key) ? TOOL_KEYS[key] : undefined;
+  return tool === undefined || press.shiftKey ? null : { kind: 'tool', tool };
+}
+
+/** Tells whether a key press is being typed into a text field, where shortcuts must not fire. */
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement ||
+    target.isContentEditable
+  );
+}
+
+/**
+ * Listens to key presses and runs the editing shortcuts on the store.
+ *
+ * @param target - Where to listen; the window by default, so shortcuts work wherever the
+ *   focus is.
+ * @param store - Editing store to act on; the application store by default.
+ * @returns A function that stops listening.
+ * @remarks A recognized shortcut cancels the default action of the key (the browser's own
+ *   undo, for instance). Key presses made in a text field are ignored.
+ */
+export function attachEditingShortcuts(
+  target: Window | HTMLElement = window,
+  store: StoreApi<EditingState> = editingStore,
+): () => void {
+  const onKeyDown = (event: Event): void => {
+    if (!(event instanceof KeyboardEvent) || isTypingTarget(event.target)) return;
+    const shortcut = matchEditingShortcut(event);
+    if (shortcut === null) return;
+    event.preventDefault();
+    const state = store.getState();
+    if (shortcut.kind === 'undo') state.undo();
+    else if (shortcut.kind === 'redo') state.redo();
+    else state.setActiveTool(shortcut.tool);
+  };
+  target.addEventListener('keydown', onKeyDown);
+  return () => {
+    target.removeEventListener('keydown', onKeyDown);
+  };
+}

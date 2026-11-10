@@ -30,6 +30,12 @@ export interface SceneColors {
   readonly lightSky: string;
   /** Ground tint of the hemisphere fill light. */
   readonly lightGround: string;
+  /** Inner (light) line of the double outline of the hover cursor. */
+  readonly cursorInner: string;
+  /** Outer (dark) line of the double outline of the hover cursor. */
+  readonly cursorOuter: string;
+  /** Outline of the hover cursor over a voxel about to be removed. */
+  readonly cursorDelete: string;
 }
 
 const TOKEN_NAMES: Readonly<Record<keyof SceneColors, string>> = {
@@ -45,17 +51,23 @@ const TOKEN_NAMES: Readonly<Record<keyof SceneColors, string>> = {
   lightKey: '--scene-light-key',
   lightSky: '--scene-light-sky',
   lightGround: '--scene-light-ground',
+  cursorInner: '--scene-cursor-inner',
+  cursorOuter: '--scene-cursor-outer',
+  cursorDelete: '--scene-cursor-delete',
 };
 
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+// The production build minifies the stylesheet, which shortens colors such as #ffffff.
+const SHORT_HEX_COLOR = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i;
 
 /**
  * Reads the scene colors from the design tokens.
  *
  * @param element - Element whose computed style carries the tokens; the document root
  *   by default, where `tokens.css` declares them.
- * @returns The colors of the editing view.
- * @throws Error when a token is missing or is not a `#rrggbb` color, which means the
+ * @returns The colors of the editing view, each as `#rrggbb`; the short `#rgb` notation
+ *   is accepted and expanded.
+ * @throws Error when a token is missing or is not a hexadecimal color, which means the
  *   token stylesheet is not loaded or was edited with another color notation.
  */
 export function readSceneColors(
@@ -63,7 +75,10 @@ export function readSceneColors(
 ): SceneColors {
   const style = getComputedStyle(element);
   const read = (token: string): string => {
-    const value = style.getPropertyValue(token).trim();
+    const value = style
+      .getPropertyValue(token)
+      .trim()
+      .replace(SHORT_HEX_COLOR, '#$1$1$2$2$3$3');
     if (!HEX_COLOR.test(value)) {
       throw new Error(
         `Design token ${token} is "${value}": expected a #rrggbb color. Check that src/styles/tokens.css is loaded and declares it.`,
@@ -84,5 +99,8 @@ export function readSceneColors(
     lightKey: read(TOKEN_NAMES.lightKey),
     lightSky: read(TOKEN_NAMES.lightSky),
     lightGround: read(TOKEN_NAMES.lightGround),
+    cursorInner: read(TOKEN_NAMES.cursorInner),
+    cursorOuter: read(TOKEN_NAMES.cursorOuter),
+    cursorDelete: read(TOKEN_NAMES.cursorDelete),
   };
 }

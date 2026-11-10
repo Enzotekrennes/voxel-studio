@@ -1,14 +1,20 @@
 /**
  * Root component of the editor. For now it shows the 3D viewport full screen with a
- * hard-coded demonstration scene; the editor shell replaces both later.
+ * hard-coded demonstration scene, editable with the mouse and the keyboard shortcuts of
+ * the tools; the editor shell replaces this provisional wiring later.
  * Importing the design tokens here makes them available to every component.
  */
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import './styles/tokens.css';
 import './App.css';
+import {
+  attachEditingController,
+  attachEditingShortcuts,
+  editingStore,
+} from './features/editing';
 import { createScene, type Scene } from './features/scene';
-import { Viewport } from './features/viewport';
+import { Viewport, type ViewportEngine } from './features/viewport';
 
 // Color indexes of the default palette used by the demonstration scene.
 const DEMO_GRASS = 97;
@@ -63,15 +69,33 @@ function createDemoScene(): Scene {
 
 /**
  * Renders the application root: the viewport, full screen, on the demonstration scene.
+ * The left mouse button drives the active tool (A: add, E: remove, P: paint), Ctrl+Z
+ * undoes and Ctrl+Shift+Z or Ctrl+Y redoes.
  *
  * @returns The page shown until the editor shell exists.
  */
 export function App() {
   const [scene] = useState(createDemoScene);
+  const detachController = useRef<(() => void) | null>(null);
+
+  // Stable identity: the viewport recreates its engine when this callback changes.
+  const connectEditingTools = useCallback((engine: ViewportEngine | null) => {
+    detachController.current?.();
+    detachController.current = engine === null ? null : attachEditingController(engine);
+  }, []);
+
+  useEffect(() => {
+    editingStore.getState().openScene(scene);
+    const detachShortcuts = attachEditingShortcuts();
+    return () => {
+      detachShortcuts();
+      editingStore.getState().closeScene();
+    };
+  }, [scene]);
 
   return (
     <main className="app">
-      <Viewport scene={scene} />
+      <Viewport scene={scene} onEngineChange={connectEditingTools} />
     </main>
   );
 }
