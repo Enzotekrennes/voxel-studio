@@ -1,0 +1,246 @@
+/*
+ * Design tokens for Voxel Studio: the single source of every visual value used by the
+ * editor chrome (top bar, toolbar, palette panel, step timeline, dialogs, messages) and
+ * the colors of the 3D scene (table, backdrop, grid, axes, voxel cursor).
+ *
+ * Components consume the semantic tokens only; no color, size, shadow or duration is
+ * hard-coded anywhere else. Scene colors are read once by the viewport at start-up
+ * (getComputedStyle on :root) so the 3D look and the UI stay in one file. Numeric render
+ * settings (light intensities, shadow radius, AO, bevel) are not CSS concerns and live in
+ * the viewport's render configuration, as specified in docs/design.md.
+ *
+ * Single dark theme on purpose: the viewport is the content, so the chrome recedes and
+ * does not compete with the lit scene; a dark surround also keeps the eye's adaptation
+ * stable when judging voxel colors. There is no light theme to switch to.
+ *
+ * Contrast ratios quoted below are WCAG 2.x values computed against the named surfaces.
+ */
+
+:root {
+  color-scheme: dark;
+
+  /* ------------------------------------------------------------------ */
+  /* Surfaces, from the deepest layer to the most elevated one.          */
+  /* ------------------------------------------------------------------ */
+
+  /* Page background behind panels; also the fill of text fields. */
+  --color-bg: #121214;
+  /* Panels: top bar, toolbar, palette panel, step timeline. */
+  --color-surface: #1b1b1f;
+  /* Elevated layers: dialogs, menus, tooltips, toasts. */
+  --color-surface-raised: #24242a;
+  /* Hover fill for buttons, menu items, timeline steps. */
+  --color-surface-hover: #2c2c33;
+  /* Pressed fill (mouse down) for buttons and steps. */
+  --color-surface-active: #34343c;
+  /* Translucent panel used for overlays drawn over the viewport (coordinates, hints). */
+  --color-surface-overlay: rgb(27 27 31 / 0.88);
+  /* Dimming layer behind modal dialogs. */
+  --color-backdrop: rgb(8 8 10 / 0.6);
+
+  /* ------------------------------------------------------------------ */
+  /* Text.                                                               */
+  /* ------------------------------------------------------------------ */
+
+  /* Main text: 14.6:1 on surface, 13.1:1 on surface-raised. */
+  --color-text: #ececf0;
+  /* Secondary text (hints, shortcuts, counts): 7.4:1 on surface, 5.3:1 on surface-active. */
+  --color-text-muted: #a9a9b4;
+  /* Disabled text and icons: below 4.5:1 by design, exempt for inactive controls. */
+  --color-text-disabled: #62626c;
+  /* Text and icons placed on an accent fill: 9.3:1 on accent. */
+  --color-text-on-accent: #1a1206;
+
+  /* ------------------------------------------------------------------ */
+  /* Borders.                                                            */
+  /* ------------------------------------------------------------------ */
+
+  /* Decorative separators between zones; never the only boundary of a control. */
+  --color-border: #2e2e35;
+  /* Boundary of interactive controls (fields, outlined buttons):
+     4.0:1 on surface, 3.6:1 on surface-raised, 4.4:1 on bg. */
+  --color-border-strong: #7a7a84;
+
+  /* ------------------------------------------------------------------ */
+  /* Accent: active tool, current step, primary action, selection.       */
+  /* ------------------------------------------------------------------ */
+
+  /* Amber accent: 8.6:1 on surface, 6.2:1 on surface-active. */
+  --color-accent: #f2a945;
+  /* Accent fill on hover: 10.9:1 with text-on-accent. */
+  --color-accent-hover: #f6bc66;
+  /* Accent fill when pressed: 7.3:1 with text-on-accent. */
+  --color-accent-active: #db9433;
+  /* Tinted fill for selected items (active tool, current step); accent text on it 6.8:1,
+     main text 11.5:1. Selection is also marked by shape (indicator bar), not color only. */
+  --color-accent-soft: #3a2c17;
+
+  /* Keyboard focus ring, deliberately a different hue from the accent so "focused"
+     never reads as "selected": 8.3:1 on surface, 7.5:1 on surface-raised. */
+  --color-focus: #7db8ff;
+
+  /* ------------------------------------------------------------------ */
+  /* Status colors. Always paired with an icon and a text label.         */
+  /* ------------------------------------------------------------------ */
+
+  /* Success (scene saved, export done): 8.5:1 on surface, 6.7:1 on its soft fill. */
+  --color-success: #5fcb8e;
+  --color-success-soft: #1c3328;
+  /* Warning (unsaved changes, palette truncated on import): 10.0:1 on surface, 7.5:1 on soft. */
+  --color-warning: #e9c24c;
+  --color-warning-soft: #3a3218;
+  /* Error (import failed, storage full): 6.4:1 on surface, 5.6:1 on soft. */
+  --color-danger: #f27a72;
+  --color-danger-soft: #3b1f1e;
+  /* Information (playback mode, tips): 7.8:1 on surface, 6.5:1 on soft. */
+  --color-info: #72b4f2;
+  --color-info-soft: #1a2b3d;
+
+  /* ------------------------------------------------------------------ */
+  /* 3D scene ("model on a table" look). Read by the viewport, not by CSS. */
+  /* ------------------------------------------------------------------ */
+
+  /* Backdrop behind the table: radial gradient from center to edges (warm studio dark). */
+  --scene-backdrop-center: #2b2724;
+  --scene-backdrop-edge: #161412;
+  /* Table top: light oak, kept desaturated so voxel colors read true against it. */
+  --scene-table: #cdba9c;
+  /* Darker band marking the editable grid footprint on the table. */
+  --scene-table-footprint: #c2ad8d;
+  /* Grid lines drawn on the footprint; alpha is applied by the viewport (see design.md). */
+  --scene-grid-minor: #3a2e20;
+  --scene-grid-major: #2a2016;
+  /* Axis lines at the grid origin, muted to stay readable on the table. */
+  --scene-axis-x: #d9534b;
+  --scene-axis-y: #4fa65a;
+  --scene-axis-z: #4a86d9;
+  /* Key light tint (warm daylight) and hemisphere fill (cool sky, warm bounce from table). */
+  --scene-light-key: #fff4e6;
+  --scene-light-sky: #e8eef5;
+  --scene-light-ground: #7a6650;
+  /* Voxel cursor: dual outline (light inside, dark outside) visible on any voxel color. */
+  --scene-cursor-inner: #ffffff;
+  --scene-cursor-outer: #111111;
+  /* Cursor outline when the delete tool targets a voxel. */
+  --scene-cursor-delete: #f27a72;
+  /* Voxels of steps after the playhead, shown as ghosts while editing an earlier step. */
+  --scene-ghost: #ececf0;
+
+  /* ------------------------------------------------------------------ */
+  /* Typography.                                                         */
+  /* ------------------------------------------------------------------ */
+
+  /* System stacks: no web font to download, works offline, native rendering. */
+  --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+    sans-serif;
+  /* Numbers that must align (coordinates, hex codes, voxel counts). */
+  --font-mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+
+  /* Shortcut hints, coordinates overlay, step numbers. */
+  --font-size-xs: 0.75rem; /* 12px */
+  /* Default size of every control label in the chrome (dense tool UI). */
+  --font-size-sm: 0.875rem; /* 14px */
+  /* Running text: dialog body, messages, empty states. */
+  --font-size-md: 1rem; /* 16px */
+  /* Panel titles. */
+  --font-size-lg: 1.125rem; /* 18px */
+  /* Dialog titles. */
+  --font-size-xl: 1.25rem; /* 20px */
+
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+
+  /* Single-line controls and labels. */
+  --line-height-tight: 1.25;
+  /* Running text. */
+  --line-height-body: 1.5;
+
+  /* ------------------------------------------------------------------ */
+  /* Spacing (base 4).                                                   */
+  /* ------------------------------------------------------------------ */
+
+  --space-1: 0.25rem; /* 4px */
+  --space-2: 0.5rem; /* 8px */
+  --space-3: 0.75rem; /* 12px */
+  --space-4: 1rem; /* 16px */
+  --space-6: 1.5rem; /* 24px */
+  --space-8: 2rem; /* 32px */
+  --space-12: 3rem; /* 48px */
+  --space-16: 4rem; /* 64px */
+
+  /* ------------------------------------------------------------------ */
+  /* Shape.                                                              */
+  /* ------------------------------------------------------------------ */
+
+  /* Buttons, fields, swatches, timeline steps. */
+  --radius-control: 4px;
+  /* Dialogs, menus, toasts, overlays. */
+  --radius-panel: 8px;
+  /* Badges and toggles. */
+  --radius-pill: 999px;
+
+  /* Width of the keyboard focus ring and of its gap to the element. */
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+  /* Width of the accent bar marking the active tool and the current step. */
+  --indicator-width: 3px;
+
+  /* Two elevation levels only: menus/tooltips/toasts, then modal dialogs. */
+  --shadow-popover: 0 4px 12px rgb(0 0 0 / 0.4);
+  --shadow-dialog: 0 16px 48px rgb(0 0 0 / 0.55);
+
+  /* ------------------------------------------------------------------ */
+  /* Layout of the editor shell.                                         */
+  /* ------------------------------------------------------------------ */
+
+  /* Top bar height. */
+  --size-topbar: 48px;
+  /* Width of the vertical tool column. */
+  --size-toolbar: 56px;
+  /* Width of the palette panel: fits 16 swatches of 15px with 1px gaps plus padding. */
+  --size-panel: 296px;
+  /* Height of the step timeline. */
+  --size-timeline: 96px;
+  /* Height of buttons and fields in the chrome. */
+  --size-control: 32px;
+  /* Tool buttons: 40px square, above the 24px WCAG 2.5.8 minimum for mouse use. */
+  --size-tool: 40px;
+  /* Palette swatch side; picking is also possible by keyboard and index field. */
+  --size-swatch: 15px;
+  /* Gap between palette swatches. */
+  --size-swatch-gap: 1px;
+  /* Width of one step block in the timeline. */
+  --size-step: 40px;
+  /* Narrowest window the editor supports; below it a notice replaces the editor. */
+  --size-min-editor-width: 1024px;
+  /* Maximum width of running text in dialogs and messages (about 70 characters). */
+  --size-text-max: 36rem;
+
+  /* Stacking order, lowest to highest. */
+  --z-viewport-overlay: 10;
+  --z-panel: 20;
+  --z-popover: 30;
+  --z-dialog: 40;
+  --z-toast: 50;
+
+  /* ------------------------------------------------------------------ */
+  /* Motion.                                                             */
+  /* ------------------------------------------------------------------ */
+
+  /* Hover and pressed feedback. */
+  --duration-fast: 120ms;
+  /* Menus, dialogs, toasts entering or leaving. */
+  --duration-base: 200ms;
+  --easing-standard: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* Reduced motion: chrome transitions become instant. Step playback in the viewport keeps
+   running because it is user-initiated content, but the viewport skips its eased camera
+   moves when this preference is set. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-fast: 0ms;
+    --duration-base: 0ms;
+  }
+}
