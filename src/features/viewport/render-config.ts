@@ -99,3 +99,25 @@ export const CURSOR_INNER_OUTLINE_SCALE = 1.02;
  * inner one for the two lines to read as a double outline at usual zoom levels.
  */
 export const CURSOR_OUTER_OUTLINE_SCALE = 1.08;
+
+/**
+ * Brightness kept by a vertex in the deepest corner (ambient occlusion). The design asks
+ * for a light occlusion in the editing view, so the darkest corner keeps 70 % of the
+ * color; the levels in between are evenly spaced up to 100 %.
+ */
+export const AMBIENT_OCCLUSION_DARKEST_BRIGHTNESS = 0.7;
+
+/**
+ * Angle of one keyboard orbit step, in degrees: six presses make a quarter turn, fine
+ * enough to frame a model and quick enough to go around it.
+ */
+export const KEYBOARD_ORBIT_STEP_DEGREES = 15;
+
+/** Distance ratio of one keyboard zoom step: close to one notch of a mouse wheel. */
+export const KEYBOARD_ZOOM_STEP_FACTOR = 1.2;
+
+/**
+ * Length of one keyboard pan step, as a fraction of the distance between the camera and
+ * its target: the model slides by the same amount on screen at any zoom level.
+ */
+export const KEYBOARD_PAN_STEP_FACTOR = 0.05;

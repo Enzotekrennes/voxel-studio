@@ -4,7 +4,8 @@
  * Exposes the `ViewportEngine` class. It is imperative on purpose and knows nothing about
  * React; `Viewport.tsx` mounts it in a canvas. It converts a pointer position into a ray
  * and draws the hover cursor it is given, but picking voxels and editing tools are not
- * handled here: see the editing feature.
+ * handled here: see the editing feature. It applies the step threshold it is given, but
+ * step rules and replay live in the steps feature.
  */
 import {
   AgXToneMapping,
@@ -22,6 +23,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { ChunkCoord, Scene } from '../scene';
 
 import { meshChunk } from './chunk-mesher';
+import { applyCameraMove, matchCameraKey } from './keyboard-camera';
 import { pointerRay, type PointerRay } from './pointer-ray';
 import {
   CAMERA_FOV_DEGREES,
@@ -44,6 +46,7 @@ import {
   type VoxelCursor,
 } from './voxel-cursor';
 import {
+  OCCLUDER_STEPS_ATTRIBUTE,
   STEP_ATTRIBUTE,
   createVoxelMaterial,
   type VoxelMaterial,
@@ -64,6 +67,8 @@ const CAMERA_TARGET_HEIGHT_FACTOR = 0.25;
  *
  * Mouse: right drag orbits, middle drag (or Shift + right drag) pans, the wheel zooms.
  * The left button is left free for the editing tools.
+ * Keyboard, while the canvas has the focus: arrows orbit, Shift + arrows pan, + and −
+ * zoom (see `keyboard-camera.ts`).
  */
 export class ViewportEngine {
   /** Scene the engine draws. */
@@ -138,6 +143,7 @@ export class ViewportEngine {
     this.controls.maxPolarAngle = MathUtils.degToRad(CAMERA_MAX_POLAR_DEGREES);
     this.controls.addEventListener('change', this.requestRender);
     this.controls.update();
+    canvas.addEventListener('keydown', this.onKeyDown);
 
     this.rebuildAllChunks();
   }
@@ -178,8 +184,8 @@ export class ViewportEngine {
   }
 
   /**
-   * Sets the step threshold of the replay: voxels of a later step are hidden, without
-   * meshing anything again.
+   * Sets the step threshold of the replay: voxels of a later step are hidden, and no
+   * longer shade their neighbors, without meshing anything again.
    *
    * @param step - Last visible build step. 0 hides every voxel; `ALL_STEPS_VISIBLE` (the
    *   default) shows them all.
@@ -203,6 +209,20 @@ export class ViewportEngine {
     // The camera may have moved since the last frame was drawn.
     this.camera.updateMatrixWorld();
     return pointerRay(this.camera, this.canvas.getBoundingClientRect(), clientX, clientY);
+  }
+
+  /**
+   * Registers a function called each time the camera moves: orbit, zoom or pan, from the
+   * mouse or the keyboard. What is under a still pointer changes then.
+   *
+   * @param listener - Function to call after each camera move.
+   * @returns A function that removes the listener.
+   */
+  onCameraChange(listener: () => void): () => void {
+    this.controls.addEventListener('change', listener);
+    return () => {
+      this.controls.removeEventListener('change', listener);
+    };
   }
 
   /**
@@ -256,6 +276,7 @@ export class ViewportEngine {
     this.disposed = true;
     if (this.frameRequest !== null) cancelAnimationFrame(this.frameRequest);
     this.frameRequest = null;
+    this.canvas.removeEventListener('keydown', this.onKeyDown);
     this.controls.removeEventListener('change', this.requestRender);
     this.controls.dispose();
     for (const mesh of this.chunkMeshes.values()) mesh.geometry.dispose();
@@ -266,6 +287,23 @@ export class ViewportEngine {
     this.renderScene.clear();
     this.renderer.dispose();
   }
+
+  /**
+   * Moves the camera for a camera key pressed while the canvas has the focus, and keeps
+   * the key from scrolling the page. Other keys are left alone.
+   */
+  private readonly onKeyDown = (event: KeyboardEvent): void => {
+    const move = matchCameraKey(event);
+    if (move === null) return;
+    event.preventDefault();
+    applyCameraMove(this.camera, this.controls.target, move, {
+      minDistance: this.controls.minDistance,
+      maxDistance: this.controls.maxDistance,
+      maxPolarAngle: this.controls.maxPolarAngle,
+    });
+    // Aims the camera at the target again and notifies the camera listeners.
+    this.controls.update();
+  };
 
   /**
    * Replaces the mesh of one chunk by a fresh meshing of the grid; a chunk that shows no
@@ -290,6 +328,10 @@ export class ViewportEngine {
     geometry.setAttribute('normal', new BufferAttribute(data.normals, 3));
     geometry.setAttribute('color', new BufferAttribute(data.colors, 3));
     geometry.setAttribute(STEP_ATTRIBUTE, new BufferAttribute(data.steps, 1));
+    geometry.setAttribute(
+      OCCLUDER_STEPS_ATTRIBUTE,
+      new BufferAttribute(data.occluderSteps, 3),
+    );
     geometry.setIndex(new BufferAttribute(data.indices, 1));
     // Needed for frustum culling: chunks outside the view are skipped.
     geometry.computeBoundingSphere();

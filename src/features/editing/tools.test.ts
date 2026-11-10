@@ -1,14 +1,19 @@
 /**
  * Unit tests of the editing tools: what Add, Remove and Paint do to the cell a ray points
- * at, the cases they ignore, the hover cursor, and a drag gesture grouped into a single
- * command that undoes and redoes as a whole.
+ * at, the cases they ignore, the hover cursor, a drag gesture grouped into a single
+ * command that undoes and redoes as a whole, and the color picker.
  */
 import { describe, expect, test } from 'vitest';
 
 import { CommandHistory, EMPTY_VOXEL, createScene, type Scene } from '../scene';
 
 import { castRay, type RayHit, type RayTarget } from './ray';
-import { ToolStroke, resolveToolCursor, resolveToolEdit } from './tools';
+import {
+  ToolStroke,
+  resolvePickedColor,
+  resolveToolCursor,
+  resolveToolEdit,
+} from './tools';
 
 /**
  * Builds a 16³ scene on step 3 holding one voxel of color 5, step 1, at (8, 0, 8).
@@ -300,5 +305,22 @@ describe('drag gesture', () => {
     expect(stroke.getColor(8, 0, 8)).toBe(5);
     expect(stroke.getColor(-1, 0, 0)).toBe(0);
     expect(stroke.size).toEqual({ x: 16, y: 16, z: 16 });
+  });
+});
+
+describe('color picker', () => {
+  test('takes the color of the pointed voxel without changing the grid', () => {
+    const scene = sceneWithOneVoxel();
+
+    expect(resolvePickedColor(scene, pickFromAbove(scene.grid, 8, 8))).toBe(5);
+    expect(scene.grid.voxelCount).toBe(1);
+    expect(scene.grid.getVoxel(8, 0, 8)).toEqual({ color: 5, step: 1 });
+  });
+
+  test('takes nothing on the ground or when the ray reaches nothing', () => {
+    const scene = sceneWithOneVoxel();
+
+    expect(resolvePickedColor(scene, pickFromAbove(scene.grid, 2, 3))).toBeNull();
+    expect(resolvePickedColor(scene, null)).toBeNull();
   });
 });

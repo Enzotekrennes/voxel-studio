@@ -1,12 +1,12 @@
 /**
  * Unit tests of the chunk mesher: number of faces produced, hidden-face rule with build
- * steps, neighbors across chunk borders, vertex attributes and ambient occlusion.
+ * steps, neighbors across chunk borders, vertex attributes and ambient occlusion data.
  */
 import { describe, expect, test } from 'vitest';
 
 import { Palette, VoxelGrid, type ChunkCoord } from '../scene';
 
-import { meshChunk } from './chunk-mesher';
+import { NO_OCCLUDER_STEP, meshChunk } from './chunk-mesher';
 
 const ORIGIN_CHUNK: ChunkCoord = { cx: 0, cy: 0, cz: 0 };
 const COLOR = 20;
@@ -192,43 +192,84 @@ describe('vertex attributes', () => {
 
 describe('ambient occlusion', () => {
   /**
-   * Reads the red channel of the top-face vertices (normal +y) of a mesh.
+   * Counts, for each vertex of the floor top faces (normal +y at height 1), the cells
+   * that shade it once the build is replayed up to a step.
    *
-   * @param grid - Grid to mesh; its origin chunk is meshed with a white voxel color.
-   * @returns Red channel by vertex position, keyed as `"x,z"`.
+   * @param grid - Grid to mesh; its origin chunk is meshed.
+   * @param maxVisibleStep - Last build step shown; every step when omitted.
+   * @returns Largest number of occluders by vertex position, keyed as `"x,z"`.
    */
-  function topFaceBrightness(grid: VoxelGrid): Map<string, number> {
-    const palette = new Palette();
-    palette.setColor(COLOR, { r: 255, g: 255, b: 255, a: 255 });
-    const mesh = meshChunk(grid, palette, ORIGIN_CHUNK);
-    const brightness = new Map<string, number>();
+  function floorOccluders(
+    grid: VoxelGrid,
+    maxVisibleStep = NO_OCCLUDER_STEP - 1,
+  ): Map<string, number> {
+    const mesh = meshChunk(grid, new Palette(), ORIGIN_CHUNK);
+    const occluders = new Map<string, number>();
     for (let vertex = 0; vertex < mesh.steps.length; vertex += 1) {
       const isFloorTop =
         mesh.normals[vertex * 3 + 1] === 1 && mesh.positions[vertex * 3 + 1] === 1;
       if (!isFloorTop) continue;
       const key = `${String(mesh.positions[vertex * 3])},${String(mesh.positions[vertex * 3 + 2])}`;
-      brightness.set(
-        key,
-        Math.min(brightness.get(key) ?? 1, mesh.colors[vertex * 3] ?? 0),
-      );
+      const count = [...mesh.occluderSteps.subarray(vertex * 3, vertex * 3 + 3)].filter(
+        (step) => step <= maxVisibleStep,
+      ).length;
+      occluders.set(key, Math.max(occluders.get(key) ?? 0, count));
     }
-    return brightness;
+    return occluders;
   }
 
-  test('a voxel standing on a floor darkens the floor vertices it touches', () => {
+  /**
+   * Creates a 5 × 5 floor of step 1 with one voxel standing in its middle.
+   *
+   * @param standingStep - Build step of the standing voxel.
+   * @returns The grid.
+   */
+  function floorWithStandingVoxel(standingStep: number): VoxelGrid {
     const grid = createGrid();
     for (let x = 0; x < 5; x += 1) {
       for (let z = 0; z < 5; z += 1) grid.setVoxel(x, 0, z, COLOR, 1);
     }
-    grid.setVoxel(2, 1, 2, COLOR, 1);
+    grid.setVoxel(2, 1, 2, COLOR, standingStep);
+    return grid;
+  }
 
-    const brightness = topFaceBrightness(grid);
+  test('a voxel standing on a floor shades the floor vertices it touches', () => {
+    const occluders = floorOccluders(floorWithStandingVoxel(1));
 
-    // Vertices at the foot of the standing voxel are darkened, far ones are not.
-    expect(brightness.get('2,2')).toBeLessThan(1);
-    expect(brightness.get('3,3')).toBeLessThan(1);
-    expect(brightness.get('0,0')).toBe(1);
-    expect(brightness.get('5,5')).toBe(1);
+    // Vertices at the foot of the standing voxel are shaded, far ones are not.
+    expect(occluders.get('2,2')).toBeGreaterThan(0);
+    expect(occluders.get('3,3')).toBeGreaterThan(0);
+    expect(occluders.get('0,0')).toBe(0);
+    expect(occluders.get('5,5')).toBe(0);
+  });
+
+  test('colors are not darkened by the mesher: shading is left to the material', () => {
+    const palette = new Palette();
+    palette.setColor(COLOR, { r: 255, g: 255, b: 255, a: 255 });
+
+    const mesh = meshChunk(floorWithStandingVoxel(1), palette, ORIGIN_CHUNK);
+
+    expect(new Set(mesh.colors)).toEqual(new Set([1]));
+    expect(mesh.occluderSteps).toHaveLength(mesh.steps.length * 3);
+  });
+
+  test('an occluder is recorded with its step, so a replay can ignore later steps', () => {
+    const grid = floorWithStandingVoxel(3);
+
+    // Replayed up to step 2, the standing voxel is hidden and shades nothing.
+    expect(floorOccluders(grid, 2).get('2,2')).toBe(0);
+    expect(floorOccluders(grid, 3).get('2,2')).toBeGreaterThan(0);
+    expect(floorOccluders(grid).get('2,2')).toBeGreaterThan(0);
+  });
+
+  test('empty cells are recorded above every step', () => {
+    const grid = createGrid();
+    grid.setVoxel(5, 5, 5, COLOR, 65535);
+
+    const mesh = meshChunk(grid, new Palette(), ORIGIN_CHUNK);
+
+    expect(new Set(mesh.occluderSteps)).toEqual(new Set([NO_OCCLUDER_STEP]));
+    expect(NO_OCCLUDER_STEP).toBeGreaterThan(65535);
   });
 
   test('occluders are read across chunk edges, in the diagonal chunk', () => {
@@ -236,11 +277,11 @@ describe('ambient occlusion', () => {
     // Floor voxel in the corner of the origin chunk; the occluder sits one step up and
     // across both the x and z borders, in a chunk that only shares an edge.
     grid.setVoxel(31, 0, 31, COLOR, 1);
-    const before = topFaceBrightness(grid).get('32,32');
+    const before = floorOccluders(grid).get('32,32');
     grid.setVoxel(32, 1, 32, COLOR, 1);
-    const after = topFaceBrightness(grid).get('32,32');
+    const after = floorOccluders(grid).get('32,32');
 
-    expect(before).toBe(1);
-    expect(after).toBeLessThan(1);
+    expect(before).toBe(0);
+    expect(after).toBe(1);
   });
 });

@@ -21,7 +21,7 @@ export {
   type Voxel,
 } from './grid';
 export { PALETTE_COLOR_COUNT, Palette, type RgbaColor } from './palette';
-export { createScene, type Scene } from './scene';
+export { assertValidStepCounters, createScene, setSceneSteps, type Scene } from './scene';
 export {
   CommandHistory,
   MAX_HISTORY_DEPTH,

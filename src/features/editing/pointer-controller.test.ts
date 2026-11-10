@@ -1,7 +1,8 @@
 /**
  * Tests of the pointer controller against a stand-in viewport seen from above: clicks
  * drive the active tool, a drag is one undoable command, the viewport is refreshed after
- * each change, and the hover cursor follows the pointer and the active tool.
+ * each change, the hover cursor follows the pointer, the active tool and the camera,
+ * Alt + click picks a color, and an editing lock refuses clicks and hides the cursor.
  */
 import { describe, expect, test, vi } from 'vitest';
 
@@ -17,6 +18,12 @@ interface Setup {
   readonly viewport: EditingViewport;
   readonly setCursor: ReturnType<typeof vi.fn<EditingViewport['setCursor']>>;
   readonly syncChunks: ReturnType<typeof vi.fn<EditingViewport['syncChunks']>>;
+  /**
+   * Moves the stand-in camera sideways and notifies the controller.
+   *
+   * @param offsetX - Number of columns the picked column shifts by on the x axis.
+   */
+  readonly moveCamera: (offsetX: number) => void;
   readonly detach: () => void;
 }
 
@@ -39,18 +46,28 @@ function setup(): Setup {
   canvas.setPointerCapture = vi.fn();
   const setCursor = vi.fn<EditingViewport['setCursor']>();
   const syncChunks = vi.fn<EditingViewport['syncChunks']>();
+  let cameraOffsetX = 0;
+  const cameraListeners = new Set<() => void>();
   const viewport: EditingViewport = {
     scene,
     canvas,
     pointerRay: (clientX, clientY) => ({
-      origin: { x: clientX + 0.5, y: 100, z: clientY + 0.5 },
+      origin: { x: clientX + cameraOffsetX + 0.5, y: 100, z: clientY + 0.5 },
       direction: { x: 0, y: -1, z: 0 },
     }),
     setCursor,
     syncChunks,
+    onCameraChange: (listener) => {
+      cameraListeners.add(listener);
+      return () => cameraListeners.delete(listener);
+    },
+  };
+  const moveCamera = (offsetX: number): void => {
+    cameraOffsetX = offsetX;
+    for (const listener of cameraListeners) listener();
   };
   const detach = attachEditingController(viewport, store);
-  return { store, scene, viewport, setCursor, syncChunks, detach };
+  return { store, scene, viewport, setCursor, syncChunks, moveCamera, detach };
 }
 
 /**
@@ -61,6 +78,7 @@ function setup(): Setup {
  * @param x - Column picked on the x axis.
  * @param z - Column picked on the z axis.
  * @param button - Mouse button of the event; the left one by default.
+ * @param altKey - Whether the Alt key is held; not by default.
  */
 function pointer(
   viewport: EditingViewport,
@@ -68,9 +86,10 @@ function pointer(
   x: number,
   z: number,
   button = 0,
+  altKey = false,
 ): void {
   viewport.canvas.dispatchEvent(
-    new PointerEvent(type, { pointerId: 1, button, clientX: x, clientY: z }),
+    new PointerEvent(type, { pointerId: 1, button, clientX: x, clientY: z, altKey }),
   );
 }
 
@@ -281,5 +300,130 @@ describe('hover cursor', () => {
     pointer(viewport, 'pointermove', 8, 8);
     pointer(viewport, 'pointermove', 40, 40);
     expect(setCursor).toHaveBeenLastCalledWith(null);
+  });
+});
+
+describe('color picker', () => {
+  test('Alt + left click takes the color of the pointed voxel and edits nothing', () => {
+    const { store, scene, viewport, syncChunks } = setup();
+
+    pointer(viewport, 'pointerdown', 8, 8, 0, true);
+    pointer(viewport, 'pointerup', 8, 8, 0, true);
+
+    expect(store.getState().activeColor).toBe(5);
+    expect(scene.grid.voxelCount).toBe(1);
+    expect(scene.grid.getVoxel(8, 0, 8)).toEqual({ color: 5, step: 1 });
+    expect(scene.grid.getColor(8, 1, 8)).toBe(0);
+    expect(store.getState().canUndo).toBe(false);
+    expect(store.getState().strokeActive).toBe(false);
+    expect(syncChunks).not.toHaveBeenCalled();
+  });
+
+  test('Alt + left click on the ground keeps the active color and lays no voxel', () => {
+    const { store, scene, viewport } = setup();
+
+    pointer(viewport, 'pointerdown', 2, 3, 0, true);
+    pointer(viewport, 'pointerup', 2, 3, 0, true);
+
+    expect(store.getState().activeColor).toBe(9);
+    expect(scene.grid.voxelCount).toBe(1);
+  });
+
+  test('a drag started with Alt paints nothing along the way', () => {
+    const { scene, viewport } = setup();
+
+    pointer(viewport, 'pointerdown', 8, 8, 0, true);
+    pointer(viewport, 'pointermove', 3, 3, 0, true);
+    pointer(viewport, 'pointerup', 3, 3, 0, true);
+
+    expect(scene.grid.voxelCount).toBe(1);
+  });
+});
+
+describe('editing lock', () => {
+  const LOCK = { code: 'test/locked', reason: 'Locked by the test.' };
+
+  test('a click edits nothing while editing is locked, and the refusal is counted', () => {
+    const { store, scene, viewport } = setup();
+    store.getState().setEditLock(LOCK);
+
+    pointer(viewport, 'pointerdown', 2, 3);
+    pointer(viewport, 'pointerup', 2, 3);
+
+    expect(scene.grid.voxelCount).toBe(1);
+    expect(store.getState().canUndo).toBe(false);
+    expect(store.getState().strokeActive).toBe(false);
+    expect(store.getState().refusedEditCount).toBe(1);
+  });
+
+  test('the color picker is refused too while editing is locked', () => {
+    const { store, viewport } = setup();
+    store.getState().setEditLock(LOCK);
+
+    pointer(viewport, 'pointerdown', 8, 8, 0, true);
+
+    expect(store.getState().activeColor).toBe(9);
+    expect(store.getState().refusedEditCount).toBe(1);
+  });
+
+  test('a right click is not reported as a refused edit', () => {
+    const { store, viewport } = setup();
+    store.getState().setEditLock(LOCK);
+
+    pointer(viewport, 'pointerdown', 2, 3, 2);
+
+    expect(store.getState().refusedEditCount).toBe(0);
+  });
+
+  test('the hover cursor is hidden while locked and comes back when unlocked', () => {
+    const { store, viewport, setCursor } = setup();
+    pointer(viewport, 'pointermove', 2, 3);
+    expect(setCursor).toHaveBeenLastCalledWith(
+      expect.objectContaining({ cell: { x: 2, y: 0, z: 3 } }),
+    );
+
+    store.getState().setEditLock(LOCK);
+    expect(setCursor).toHaveBeenLastCalledWith(null);
+
+    setCursor.mockClear();
+    pointer(viewport, 'pointermove', 4, 4);
+    expect(setCursor).not.toHaveBeenCalled();
+
+    store.getState().setEditLock(null);
+    expect(setCursor).toHaveBeenLastCalledWith(
+      expect.objectContaining({ cell: { x: 4, y: 0, z: 4 } }),
+    );
+  });
+});
+
+describe('camera moves', () => {
+  test('the hover cursor follows the camera under a still pointer', () => {
+    const { viewport, setCursor, moveCamera } = setup();
+    pointer(viewport, 'pointermove', 2, 3);
+
+    moveCamera(4);
+
+    expect(setCursor).toHaveBeenLastCalledWith(
+      expect.objectContaining({ cell: { x: 6, y: 0, z: 3 } }),
+    );
+  });
+
+  test('a camera move does not touch the viewport when the pointer is outside', () => {
+    const { setCursor, moveCamera } = setup();
+
+    moveCamera(4);
+
+    expect(setCursor).not.toHaveBeenCalled();
+  });
+
+  test('camera moves are no longer followed once the controller is detached', () => {
+    const { viewport, setCursor, moveCamera, detach } = setup();
+    pointer(viewport, 'pointermove', 2, 3);
+    detach();
+    setCursor.mockClear();
+
+    moveCamera(4);
+
+    expect(setCursor).not.toHaveBeenCalled();
   });
 });

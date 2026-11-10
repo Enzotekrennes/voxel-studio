@@ -21,6 +21,12 @@
   height: 100%;
 }
 
+/* Keyboard focus ring drawn inside the canvas: the viewport clips what overflows it. */
+.viewport__canvas:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-focus);
+  outline-offset: calc(-1 * var(--focus-ring-width));
+}
+
 /* WebGL 2 unavailable: a centered message replaces the canvas. */
 .viewport--unavailable {
   display: flex;

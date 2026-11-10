@@ -1,7 +1,8 @@
 /**
  * Keyboard shortcuts of the editing state: undo, redo and tool selection.
- * Exposes `matchEditingShortcut` (which shortcut a key press is) and
- * `attachEditingShortcuts` (listens to key presses and runs them on the editing store).
+ * Exposes `matchEditingShortcut` (which shortcut a key press is),
+ * `attachEditingShortcuts` (listens to key presses and runs them on the editing store)
+ * and `isTypingTarget`, shared with the shortcuts of the other features.
  * Shortcuts of other features (steps, files) are not handled here.
  */
 import type { StoreApi } from 'zustand/vanilla';
@@ -52,8 +53,14 @@ export function matchEditingShortcut(press: KeyPress): EditingShortcut | null {
   return tool === undefined || press.shiftKey ? null : { kind: 'tool', tool };
 }
 
-/** Tells whether a key press is being typed into a text field, where shortcuts must not fire. */
-function isTypingTarget(target: EventTarget | null): boolean {
+/**
+ * Tells whether a key press is being typed into a text field, where single-key shortcuts
+ * must not fire.
+ *
+ * @param target - Target of the keyboard event.
+ * @returns `true` for an input, a text area, a select or an editable element.
+ */
+export function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   return (
     target instanceof HTMLInputElement ||

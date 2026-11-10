@@ -1,10 +1,12 @@
 /**
  * Editing state shared by the interface and the viewport: the scene being edited with
- * its undo/redo history, the active tool and the active color.
+ * its undo/redo history, the active tool, the active color and the editing lock.
  * Exposes the application store (`editingStore`), its React hook (`useEditingStore`) and
  * `createEditingStore` for isolated instances in tests. The store holds no tool logic
  * (see `tools.ts`) and no step rules; it is the one place through which commands, undo
- * and redo go, so that every consumer learns that the grid changed.
+ * and redo go, so that every consumer learns that the grid changed. The lock is generic:
+ * the store enforces it but does not decide when editing must be locked (the steps
+ * feature does, during replay).
  */
 import { useStore } from 'zustand';
 import { createStore, type StoreApi } from 'zustand/vanilla';
@@ -30,6 +32,20 @@ export interface EditingSession {
   readonly history: CommandHistory;
 }
 
+/**
+ * Why editing is currently refused. Set by the feature that locks editing, shown by the
+ * interface.
+ */
+export interface EditLock {
+  /**
+   * Stable identifier of the reason, namespaced by the feature that set the lock (for
+   * example `steps/earlier-step`). The interface maps it to the message shown to the user.
+   */
+  readonly code: string;
+  /** Technical explanation in English, for logs and tests; not shown to the user. */
+  readonly reason: string;
+}
+
 /** State and actions of the editing store. */
 export interface EditingState {
   /** Scene being edited with its history, or `null` when no scene is open. */
@@ -47,6 +63,18 @@ export interface EditingState {
    * refused meanwhile: the gesture has written voxels that are not yet in the history.
    */
   readonly strokeActive: boolean;
+  /**
+   * Reason why editing is refused, or `null` when the scene can be edited. While it is
+   * set, `execute`, `undo` and `redo` do nothing, the pointer controller starts no tool
+   * gesture and shows no hover cursor.
+   */
+  readonly editLock: EditLock | null;
+  /**
+   * Counter incremented each time an edit is refused because of `editLock`: a click with
+   * a tool, `execute`, `undo` or `redo`. Subscribe to it to tell the user why nothing
+   * happened, with the message matching `editLock.code`.
+   */
+  readonly refusedEditCount: number;
   /**
    * Counter incremented each time the voxels of the session change through this store
    * (command executed, undo, redo) and when a scene is opened or closed. Subscribe to it
@@ -94,11 +122,29 @@ export interface EditingState {
   setStrokeActive(active: boolean): void;
 
   /**
+   * Locks or unlocks editing; see `editLock`.
+   *
+   * @param lock - Reason why editing is refused from now on, or `null` to allow it again.
+   * @throws Error when asked to lock during a tool gesture (`strokeActive`): the gesture
+   *   has already written voxels and must be recorded first. Check `strokeActive` before
+   *   locking.
+   */
+  setEditLock(lock: EditLock | null): void;
+
+  /**
+   * Records that the user tried to edit while editing is locked, so that the interface
+   * can say why; see `refusedEditCount`.
+   *
+   * @remarks Increments `refusedEditCount`. Does nothing when editing is not locked.
+   */
+  notifyEditRefused(): void;
+
+  /**
    * Applies a command to the scene and records it for undo.
    *
    * @param command - Command created for the grid of the session.
-   * @returns `true` when the command was recorded; `false` when it has no change or no
-   *   scene is open.
+   * @returns `true` when the command was recorded; `false` when it has no change, no
+   *   scene is open or editing is locked (counted in `refusedEditCount`).
    * @throws SceneError when the command does not fit the grid.
    * @remarks Writes to the grid, empties the redo stack, increments `revision`.
    */
@@ -108,7 +154,8 @@ export interface EditingState {
    * Reverts the most recent command.
    *
    * @returns `true` when a command was undone; `false` when there was none, no scene is
-   *   open or a tool gesture is in progress.
+   *   open, a tool gesture is in progress or editing is locked (counted in
+   *   `refusedEditCount`).
    * @remarks Writes to the grid and increments `revision`.
    */
   undo(): boolean;
@@ -117,15 +164,16 @@ export interface EditingState {
    * Applies again the most recently undone command.
    *
    * @returns `true` when a command was redone; `false` when there was none, no scene is
-   *   open or a tool gesture is in progress.
+   *   open, a tool gesture is in progress or editing is locked (counted in
+   *   `refusedEditCount`).
    * @remarks Writes to the grid and increments `revision`.
    */
   redo(): boolean;
 }
 
 /**
- * Creates an independent editing store, with no scene open, the default tool and the
- * default color. The application uses the shared {@link editingStore}; tests create
+ * Creates an independent editing store, with no scene open, the default tool, the
+ * default color and editing unlocked. The application uses the shared {@link editingStore}; tests create
  * their own.
  *
  * @returns The store.
@@ -141,6 +189,13 @@ export function createEditingStore(): StoreApi<EditingState> {
       }));
     };
 
+    /** Tells whether editing is locked, and counts the refusal when it is. */
+    const refusedByLock = (): boolean => {
+      if (get().editLock === null) return false;
+      set((state) => ({ refusedEditCount: state.refusedEditCount + 1 }));
+      return true;
+    };
+
     return {
       session: null,
       activeTool: DEFAULT_TOOL,
@@ -148,6 +203,8 @@ export function createEditingStore(): StoreApi<EditingState> {
       canUndo: false,
       canRedo: false,
       strokeActive: false,
+      editLock: null,
+      refusedEditCount: 0,
       revision: 0,
 
       openScene(scene) {
@@ -187,9 +244,22 @@ export function createEditingStore(): StoreApi<EditingState> {
         set({ strokeActive: active });
       },
 
+      setEditLock(lock) {
+        if (lock !== null && get().strokeActive) {
+          throw new Error(
+            `Cannot lock editing (${lock.code}) during a tool gesture: record the gesture first, or check strokeActive before locking.`,
+          );
+        }
+        set({ editLock: lock });
+      },
+
+      notifyEditRefused() {
+        refusedByLock();
+      },
+
       execute(command) {
         const { session } = get();
-        if (session === null) return false;
+        if (session === null || refusedByLock()) return false;
         if (!session.history.execute(command)) return false;
         publishHistory(session.history);
         return true;
@@ -197,14 +267,16 @@ export function createEditingStore(): StoreApi<EditingState> {
 
       undo() {
         const { session, strokeActive } = get();
-        if (session === null || strokeActive || !session.history.undo()) return false;
+        if (session === null || strokeActive || refusedByLock()) return false;
+        if (!session.history.undo()) return false;
         publishHistory(session.history);
         return true;
       },
 
       redo() {
         const { session, strokeActive } = get();
-        if (session === null || strokeActive || !session.history.redo()) return false;
+        if (session === null || strokeActive || refusedByLock()) return false;
+        if (!session.history.redo()) return false;
         publishHistory(session.history);
         return true;
       },

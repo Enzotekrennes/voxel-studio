@@ -2,7 +2,8 @@
  * Editing tools Add, Remove and Paint as pure logic on the scene model: what a tool does
  * to the cell a ray points at, how the cells of one press-drag-release gesture are grouped
  * into a single undoable command, and what the hover cursor should show.
- * Exposes the tool identifiers, `resolveToolEdit`, `resolveToolCursor` and `ToolStroke`.
+ * Exposes the tool identifiers, `resolveToolEdit`, `resolveToolCursor`, `ToolStroke` and
+ * the color picker rule `resolvePickedColor`.
  * No Three.js and no DOM here: pointer events are handled in `pointer-controller.ts`,
  * the active tool and color live in `editing-store.ts`.
  */
@@ -114,6 +115,20 @@ export function resolveToolCursor(
   return tool === 'remove'
     ? { cell: hit.voxel, fillColor: null, outline: 'delete' }
     : { cell: hit.voxel, fillColor: activeColor, outline: 'default' };
+}
+
+/**
+ * Computes the color the picker (Alt + click) takes from what the pointer ray reached.
+ *
+ * @param scene - Scene being edited; only read.
+ * @param hit - What the pointer ray reached, or `null` when it reached nothing.
+ * @returns The color index of the pointed voxel, 1 to 255; `null` on the ground or when
+ *   nothing was reached.
+ */
+export function resolvePickedColor(scene: Scene, hit: RayHit | null): number | null {
+  if (hit?.kind !== 'voxel') return null;
+  const color = scene.grid.getColor(hit.voxel.x, hit.voxel.y, hit.voxel.z);
+  return color === EMPTY_COLOR ? null : color;
 }
 
 /**

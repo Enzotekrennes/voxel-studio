@@ -1,6 +1,7 @@
 /**
  * Unit tests of the editing store: default tool and color, selection, session opening,
- * and commands, undo and redo going through the store with their published state.
+ * commands, undo and redo going through the store with their published state, and the
+ * editing lock that refuses them.
  */
 import { describe, expect, test } from 'vitest';
 
@@ -187,5 +188,74 @@ describe('commands, undo and redo', () => {
     store.getState().setStrokeActive(true);
     expect(store.getState().redo()).toBe(false);
     expect(scene.grid.voxelCount).toBe(0);
+  });
+});
+
+describe('editing lock', () => {
+  const LOCK = { code: 'test/locked', reason: 'Locked by the test.' };
+
+  test('a new store is unlocked and has counted no refusal', () => {
+    const state = createEditingStore().getState();
+
+    expect(state.editLock).toBeNull();
+    expect(state.refusedEditCount).toBe(0);
+  });
+
+  test('execute, undo and redo are refused while locked, and each refusal is counted', () => {
+    const { store, scene } = storeWithScene();
+    const place = (x: number) =>
+      createCommand(scene.grid, [{ x, y: 0, z: 0, color: 1, step: 1 }]);
+    store.getState().execute(place(0));
+    store.getState().execute(place(1));
+    store.getState().undo();
+    const revision = store.getState().revision;
+
+    store.getState().setEditLock(LOCK);
+
+    expect(store.getState().editLock).toEqual(LOCK);
+    expect(store.getState().execute(place(2))).toBe(false);
+    expect(store.getState().undo()).toBe(false);
+    expect(store.getState().redo()).toBe(false);
+    expect(scene.grid.voxelCount).toBe(1);
+    expect(scene.grid.getColor(2, 0, 0)).toBe(0);
+    expect(store.getState().revision).toBe(revision);
+    expect(store.getState().refusedEditCount).toBe(3);
+  });
+
+  test('editing works again once unlocked, with the history intact', () => {
+    const { store, scene } = storeWithScene();
+    store
+      .getState()
+      .execute(createCommand(scene.grid, [{ x: 0, y: 0, z: 0, color: 1, step: 1 }]));
+    store.getState().setEditLock(LOCK);
+    store.getState().undo();
+
+    store.getState().setEditLock(null);
+
+    expect(store.getState().undo()).toBe(true);
+    expect(scene.grid.voxelCount).toBe(0);
+    expect(store.getState().redo()).toBe(true);
+    expect(store.getState().refusedEditCount).toBe(1);
+  });
+
+  test('a refused click is only counted while editing is locked', () => {
+    const store = createEditingStore();
+
+    store.getState().notifyEditRefused();
+    expect(store.getState().refusedEditCount).toBe(0);
+
+    store.getState().setEditLock(LOCK);
+    store.getState().notifyEditRefused();
+    expect(store.getState().refusedEditCount).toBe(1);
+  });
+
+  test('locking during a tool gesture is an error and leaves editing unlocked', () => {
+    const { store } = storeWithScene();
+    store.getState().setStrokeActive(true);
+
+    expect(() => {
+      store.getState().setEditLock(LOCK);
+    }).toThrow(/tool gesture/);
+    expect(store.getState().editLock).toBeNull();
   });
 });

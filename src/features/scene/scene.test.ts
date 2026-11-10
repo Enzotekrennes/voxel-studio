@@ -1,10 +1,12 @@
 /**
- * Unit tests of the scene state: initial values and the step written with a voxel.
+ * Unit tests of the scene state: initial values, the step written with a voxel and the
+ * bounds of the step counters.
  */
 import { expect, test } from 'vitest';
 
 import { CommandHistory, createCommand } from './commands';
-import { createScene } from './scene';
+import { MAX_STEP } from './grid';
+import { assertValidStepCounters, createScene, setSceneSteps } from './scene';
 import { sceneErrorCode } from './test-support';
 
 test('a new scene is empty, on step 1 of 1, with the default palette', () => {
@@ -50,3 +52,40 @@ test('voxels placed after moving to the next step carry that step', () => {
   expect(scene.grid.getStep(0, 0, 0)).toBe(1);
   expect(scene.grid.getStep(1, 0, 0)).toBe(2);
 });
+
+test('step counters are accepted from 1 of 1 up to 65535 of 65535', () => {
+  const scene = createScene({ x: 8, y: 8, z: 8 });
+
+  setSceneSteps(scene, 3, 7);
+  expect([scene.currentStep, scene.stepCount]).toEqual([3, 7]);
+
+  setSceneSteps(scene, MAX_STEP, MAX_STEP);
+  expect([scene.currentStep, scene.stepCount]).toEqual([MAX_STEP, MAX_STEP]);
+  expect(
+    sceneErrorCode(() => {
+      assertValidStepCounters(1, 1);
+    }),
+  ).toBeUndefined();
+});
+
+test.each([
+  ['current step 0', 0, 3],
+  ['current step above the step count', 4, 3],
+  ['step count above 65535', 1, MAX_STEP + 1],
+  ['fractional current step', 1.5, 3],
+  ['fractional step count', 1, 2.5],
+  ['not a number', Number.NaN, 3],
+])(
+  'step counters with %s are refused and the scene is unchanged',
+  (_, current, count) => {
+    const scene = createScene({ x: 8, y: 8, z: 8 });
+    setSceneSteps(scene, 2, 2);
+
+    expect(
+      sceneErrorCode(() => {
+        setSceneSteps(scene, current, count);
+      }),
+    ).toBe('INVALID_STEP');
+    expect([scene.currentStep, scene.stepCount]).toEqual([2, 2]);
+  },
+);

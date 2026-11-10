@@ -27,7 +27,8 @@ export interface ViewportProps {
 }
 
 /**
- * Shows a scene in 3D, filling its parent element, with an orbit camera.
+ * Shows a scene in 3D, filling its parent element, with an orbit camera. The canvas can
+ * take the keyboard focus (Tab or click) so that the camera keys of the engine work.
  * Creates the engine when mounted, keeps it sized to the element, and disposes of it
  * when unmounted or when the scene object changes.
  *
@@ -71,7 +72,8 @@ export function Viewport({ scene, onEngineChange }: ViewportProps) {
 
   return (
     <div ref={containerRef} className="viewport">
-      <canvas ref={canvasRef} className="viewport__canvas" />
+      {/* Focusable: the camera keys only act while the canvas has the focus. */}
+      <canvas ref={canvasRef} className="viewport__canvas" tabIndex={0} />
     </div>
   );
 }

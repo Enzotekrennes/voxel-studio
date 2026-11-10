@@ -8,12 +8,19 @@
 import {
   CHUNK_SIZE,
   EMPTY_COLOR,
+  MAX_STEP,
   chunkLocalIndex,
   type Chunk,
   type ChunkCoord,
   type Palette,
   type VoxelGrid,
 } from '../scene';
+
+/**
+ * Value stored in `ChunkMeshData.occluderSteps` for a cell that holds no voxel: above
+ * every build step, so no step threshold ever counts the cell as an occluder.
+ */
+export const NO_OCCLUDER_STEP = MAX_STEP + 1;
 
 /** Vertex data of one chunk, ready to be copied into GPU buffers. */
 export interface ChunkMeshData {
@@ -22,12 +29,20 @@ export interface ChunkMeshData {
   /** Unit face normals, 3 numbers per vertex. */
   readonly normals: Float32Array;
   /**
-   * Linear RGB colors from 0 to 1, 3 numbers per vertex: the palette color of the voxel
-   * darkened by the ambient occlusion of the vertex.
+   * Linear RGB colors from 0 to 1, 3 numbers per vertex: the palette color of the voxel,
+   * not darkened. Ambient occlusion is applied by the material from `occluderSteps`.
    */
   readonly colors: Float32Array;
   /** Build step of the voxel each vertex belongs to, 1 number per vertex. */
   readonly steps: Float32Array;
+  /**
+   * Ambient occlusion data, 3 numbers per vertex: the build step of each of the three
+   * cells that can shade the vertex (the two beside its corner, then the diagonal one, in
+   * the layer in front of the face), or `NO_OCCLUDER_STEP` for an empty cell. Storing
+   * steps rather than a baked darkness lets the material ignore the voxels of steps that
+   * are not shown yet during a replay, without meshing again.
+   */
+  readonly occluderSteps: Float32Array;
   /** Triangle list, 6 indices per face, counter-clockwise seen from outside. */
   readonly indices: Uint32Array;
   /** Number of square faces produced (4 vertices and 2 triangles each). */
@@ -61,15 +76,6 @@ const FACE_CORNERS: readonly (readonly [number, number])[] = [
   [1, 0],
   [1, 1],
   [0, 1],
-];
-
-/**
- * Brightness of a vertex for 0 to 3 open neighbors around it (0 = deepest corner,
- * 3 = nothing nearby). The design asks for a light occlusion in the editing view, so the
- * darkest corner keeps 70 % of the color.
- */
-const AMBIENT_OCCLUSION_BRIGHTNESS: readonly [number, number, number, number] = [
-  0.7, 0.8, 0.9, 1,
 ];
 
 const CHANNEL_MAX = 255;
@@ -136,7 +142,8 @@ function createCellReader(grid: VoxelGrid, chunk: Chunk, coord: ChunkCoord): Cel
  * @param side2 - Whether the cell next to the corner along the second tangent is filled.
  * @param corner - Whether the diagonal cell is filled.
  * @returns 0 (most occluded) to 3 (open). Two filled sides hide the diagonal cell, so
- *   they give 0 whatever it holds.
+ *   they give 0 whatever it holds. The material computes the same level per step
+ *   threshold (see `voxel-material.ts`); keep the two in line.
  */
 function occlusionLevel(side1: boolean, side2: boolean, corner: boolean): number {
   if (side1 && side2) return 0;
@@ -152,9 +159,11 @@ function occlusionLevel(side1: boolean, side2: boolean, corner: boolean): number
  * because replaying the build with a step threshold hides that neighbor and must not
  * leave a hole. Neighbors are also read in the adjacent chunks.
  *
- * Each vertex is darkened by the filled cells around it (ambient occlusion), whatever
- * their step. Those cells can belong to a chunk that only shares an edge or a corner with
- * this one.
+ * Each vertex records the build steps of the filled cells around it, for the ambient
+ * occlusion computed by the material (see `ChunkMeshData.occluderSteps`). Those cells can
+ * belong to a chunk that only shares an edge or a corner with this one. Each face is
+ * split along the diagonal that suits the occlusion of the complete scene, every step
+ * included: that choice is baked and does not follow the replay.
  *
  * @param grid - Grid to read; it is not modified and its modified flags are untouched.
  * @param palette - Colors of the scene; the alpha channel is ignored (opaque voxels).
@@ -171,6 +180,7 @@ export function meshChunk(
   const normals: number[] = [];
   const colors: number[] = [];
   const steps: number[] = [];
+  const occluderSteps: number[] = [];
   const indices: number[] = [];
 
   const chunk = grid.getChunk(coord.cx, coord.cy, coord.cz);
@@ -222,18 +232,21 @@ export function meshChunk(
               // Direction from the face center toward this corner along each tangent.
               const du = a === 1 ? 1 : -1;
               const dv = b === 1 ? 1 : -1;
-              const level = occlusionLevel(
-                cells.colorAt(fx + du * ux, fy + du * uy, fz + du * uz) !== EMPTY_COLOR,
-                cells.colorAt(fx + dv * vx, fy + dv * vy, fz + dv * vz) !== EMPTY_COLOR,
-                cells.colorAt(
-                  fx + du * ux + dv * vx,
-                  fy + du * uy + dv * vy,
-                  fz + du * uz + dv * vz,
-                ) !== EMPTY_COLOR,
+              const side1 = cells.stepAt(fx + du * ux, fy + du * uy, fz + du * uz);
+              const side2 = cells.stepAt(fx + dv * vx, fy + dv * vy, fz + dv * vz);
+              const diagonal = cells.stepAt(
+                fx + du * ux + dv * vx,
+                fy + du * uy + dv * vy,
+                fz + du * uz + dv * vz,
               );
-              occlusion[corner] = level;
-              const brightness = AMBIENT_OCCLUSION_BRIGHTNESS[level] ?? 1;
-              colors.push(red * brightness, green * brightness, blue * brightness);
+              // A filled cell always has a step of 1 or more; 0 means empty.
+              occlusion[corner] = occlusionLevel(side1 > 0, side2 > 0, diagonal > 0);
+              occluderSteps.push(
+                side1 > 0 ? side1 : NO_OCCLUDER_STEP,
+                side2 > 0 ? side2 : NO_OCCLUDER_STEP,
+                diagonal > 0 ? diagonal : NO_OCCLUDER_STEP,
+              );
+              colors.push(red, green, blue);
             });
 
             // The quad is split along the diagonal that joins its two brightest corners,
@@ -268,6 +281,7 @@ export function meshChunk(
     normals: Float32Array.from(normals),
     colors: Float32Array.from(colors),
     steps: Float32Array.from(steps),
+    occluderSteps: Float32Array.from(occluderSteps),
     indices: Uint32Array.from(indices),
     faceCount: indices.length / 6,
   };
