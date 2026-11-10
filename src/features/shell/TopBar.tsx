@@ -1,0 +1,169 @@
+/**
+ * Top bar of the editor: product name, scene and file actions, undo and redo, PNG
+ * capture and shortcut help. Exposes `TopBar`. Undo and redo act on the editing store;
+ * file actions come from the `FileActions` extension point and are disabled when absent.
+ */
+import { Button, MenuButton, type MenuItem } from '../../components/ui';
+import { editingStore, useEditingStore } from '../editing';
+
+import {
+  FILE_ACTION_DESCRIPTIONS,
+  UNAVAILABLE_REASON,
+  type FileActionId,
+  type FileActions,
+} from './file-actions';
+
+/** Props of {@link TopBar}. */
+export interface TopBarProps {
+  /** Handlers of the available file actions; see `FileActions`. */
+  readonly fileActions: FileActions;
+  /** File action running now, shown in its loading state; `null` when none. */
+  readonly pendingAction: FileActionId | null;
+  /** Runs a file action that has a handler. */
+  readonly onFileAction: (id: FileActionId) => void;
+  /** Opens the "Nouvelle scène" dialog. */
+  readonly onNewScene: () => void;
+  /** Opens the shortcut help. */
+  readonly onShowShortcuts: () => void;
+}
+
+/** Action ids of the Exporter menu, in display order. */
+const EXPORT_ACTIONS: readonly FileActionId[] = ['exportGlb', 'exportVox'];
+
+/**
+ * Renders the 48px top bar. Below 1280px of window width the labelled buttons collapse
+ * to icons, their name moving to the tooltip and the accessible name.
+ *
+ * @param props - See {@link TopBarProps}.
+ * @returns The `<header>` landmark of the editor.
+ */
+export function TopBar({
+  fileActions,
+  pendingAction,
+  onFileAction,
+  onNewScene,
+  onShowShortcuts,
+}: TopBarProps) {
+  const canUndo = useEditingStore((state) => state.canUndo);
+  const canRedo = useEditingStore((state) => state.canRedo);
+
+  /** Props of a button bound to a file action, enabled only when it has a handler. */
+  const fileButton = (id: FileActionId) => {
+    const description = FILE_ACTION_DESCRIPTIONS[id];
+    return {
+      label: description.label,
+      shortcut: description.shortcut,
+      disabled: fileActions[id] === undefined,
+      disabledReason: UNAVAILABLE_REASON,
+      loading: pendingAction === id,
+      onClick: () => {
+        onFileAction(id);
+      },
+    };
+  };
+
+  const exportItems: MenuItem[] = EXPORT_ACTIONS.filter(
+    (id) => fileActions[id] !== undefined,
+  ).map((id) => ({
+    id,
+    label: FILE_ACTION_DESCRIPTIONS[id].label,
+    onSelect: () => {
+      onFileAction(id);
+    },
+  }));
+  const exporting = pendingAction !== null && EXPORT_ACTIONS.includes(pendingAction);
+
+  return (
+    <header className="topbar">
+      <h1 className="topbar__brand">Voxel Studio</h1>
+
+      <div className="topbar__group" role="group" aria-label="Fichier">
+        <Button
+          label="Nouveau"
+          icon="newScene"
+          variant="ghost"
+          labelVisibility="wide-only"
+          shortcut="Ctrl+Alt+N"
+          onClick={onNewScene}
+        />
+        <Button
+          {...fileButton('open')}
+          icon="open"
+          variant="ghost"
+          labelVisibility="wide-only"
+        />
+        <Button
+          {...fileButton('save')}
+          icon="save"
+          variant="ghost"
+          labelVisibility="wide-only"
+        />
+      </div>
+
+      <div className="topbar__group" role="group" aria-label="Échanges">
+        <Button
+          {...fileButton('importVox')}
+          icon="importFile"
+          variant="ghost"
+          labelVisibility="wide-only"
+        />
+        <MenuButton
+          label="Exporter"
+          icon="exportFile"
+          variant="ghost"
+          labelVisibility="wide-only"
+          items={exportItems}
+          disabled={exportItems.length === 0}
+          disabledReason={UNAVAILABLE_REASON}
+          loading={exporting}
+        />
+      </div>
+
+      <div className="topbar__group" role="group" aria-label="Historique">
+        <Button
+          label="Annuler"
+          icon="undo"
+          variant="ghost"
+          labelVisibility="hidden"
+          shortcut="Ctrl+Z"
+          disabled={!canUndo}
+          disabledReason="Rien à annuler"
+          onClick={() => {
+            editingStore.getState().undo();
+          }}
+        />
+        <Button
+          label="Rétablir"
+          icon="redo"
+          variant="ghost"
+          labelVisibility="hidden"
+          shortcut="Ctrl+Y"
+          disabled={!canRedo}
+          disabledReason="Rien à rétablir"
+          onClick={() => {
+            editingStore.getState().redo();
+          }}
+        />
+      </div>
+
+      <div className="topbar__end">
+        <Button
+          {...fileButton('capturePng')}
+          icon="capture"
+          variant="ghost"
+          labelVisibility="wide-only"
+          tooltipPlacement="bottom-end"
+        />
+        <Button
+          label="Raccourcis"
+          icon="keyboard"
+          variant="ghost"
+          labelVisibility="hidden"
+          shortcut="?"
+          tooltipPlacement="bottom-end"
+          onClick={onShowShortcuts}
+        />
+      </div>
+    </header>
+  );
+}

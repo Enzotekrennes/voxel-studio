@@ -1,0 +1,61 @@
+/*
+ * Tool button: 40px square toggle of the tool column.
+ */
+
+.tool-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-tool);
+  height: var(--size-tool);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--easing-standard),
+    color var(--duration-fast) var(--easing-standard);
+}
+
+.tool-button .icon {
+  width: var(--size-icon);
+  height: var(--size-icon);
+}
+
+.tool-button:not([aria-disabled='true']):hover {
+  background: var(--color-surface-hover);
+  color: var(--color-text);
+}
+
+.tool-button:not([aria-disabled='true']):active {
+  background: var(--color-surface-active);
+}
+
+/* Selected: tinted fill, accent icon and a 3px accent bar on the left edge. */
+.tool-button[aria-pressed='true'] {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+
+.tool-button[aria-pressed='true']::before {
+  content: '';
+  position: absolute;
+  top: var(--space-1);
+  bottom: var(--space-1);
+  left: 0;
+  width: var(--indicator-width);
+  border-radius: var(--radius-pill);
+  background: var(--color-accent);
+}
+
+.tool-button[aria-disabled='true'] {
+  color: var(--color-text-disabled);
+  cursor: default;
+}
+
+.tool-button[aria-pressed='true'][aria-disabled='true']::before {
+  background: var(--color-text-disabled);
+}

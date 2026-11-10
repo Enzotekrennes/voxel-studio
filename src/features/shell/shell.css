@@ -1,0 +1,447 @@
+/*
+ * Editor shell: fixed zones around the viewport (top bar, tool column, palette panel,
+ * timeline band), viewport overlays, dialogs content and full-screen messages.
+ * Every value comes from tokens.css.
+ */
+
+/* ------------------------------------------------------------------ */
+/* Layout.                                                             */
+/* ------------------------------------------------------------------ */
+
+.editor {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template-columns: var(--size-toolbar) minmax(0, 1fr) var(--size-panel);
+  grid-template-rows: var(--size-topbar) minmax(0, 1fr) auto;
+  grid-template-areas:
+    'top top top'
+    'tools viewport palette'
+    'timeline timeline timeline';
+  background: var(--color-bg);
+  overflow: hidden;
+}
+
+.editor__top {
+  grid-area: top;
+  z-index: var(--z-panel);
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.editor__tools {
+  grid-area: tools;
+  z-index: var(--z-panel);
+  border-right: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.editor__viewport {
+  position: relative;
+  grid-area: viewport;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* The ring is drawn inside: the viewport touches the panels on every side. */
+.editor__viewport:focus-visible {
+  outline-offset: calc(-1 * var(--focus-ring-width));
+}
+
+.editor__palette {
+  grid-area: palette;
+  z-index: var(--z-panel);
+  min-height: 0;
+  border-left: 1px solid var(--color-border);
+  background: var(--color-surface);
+  overflow-y: auto;
+}
+
+.editor__timeline {
+  grid-area: timeline;
+  z-index: var(--z-panel);
+  height: var(--size-timeline);
+  border-top: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+/* First tab stop; visible only when focused. */
+.skip-link {
+  position: absolute;
+  top: var(--space-2);
+  left: var(--space-2);
+  z-index: var(--z-dialog);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--color-accent);
+  color: var(--color-text-on-accent);
+  font-weight: var(--font-weight-medium);
+  text-decoration: none;
+  translate: 0 calc(-100% - var(--space-4));
+}
+
+.skip-link:focus-visible {
+  translate: 0 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Top bar.                                                            */
+/* ------------------------------------------------------------------ */
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 100%;
+  padding: 0 var(--space-3) 0 var(--space-4);
+}
+
+.topbar__brand {
+  margin: 0 var(--space-2) 0 0;
+  color: var(--color-text);
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+  white-space: nowrap;
+}
+
+.topbar__group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding-left: var(--space-2);
+  border-left: 1px solid var(--color-border);
+}
+
+.topbar__end {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+
+/* ------------------------------------------------------------------ */
+/* Tool column.                                                        */
+/* ------------------------------------------------------------------ */
+
+.toolbar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-2) 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Viewport overlays.                                                  */
+/* ------------------------------------------------------------------ */
+
+.viewport-hint {
+  position: absolute;
+  bottom: var(--space-4);
+  left: 50%;
+  z-index: var(--z-viewport-overlay);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface-overlay);
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+  translate: -50% 0;
+  pointer-events: none;
+}
+
+.viewport-hint__secondary {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+}
+
+/* ------------------------------------------------------------------ */
+/* Palette panel.                                                      */
+/* ------------------------------------------------------------------ */
+
+.palette {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-4);
+}
+
+.palette__title {
+  margin: 0;
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
+}
+
+.palette__grid-frame {
+  position: relative;
+  align-self: center;
+}
+
+.palette__grid {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-swatch-gap);
+}
+
+.palette__row {
+  display: flex;
+  gap: var(--size-swatch-gap);
+}
+
+.palette__swatch {
+  position: relative;
+  width: var(--size-swatch);
+  height: var(--size-swatch);
+  cursor: pointer;
+}
+
+.palette__swatch:hover {
+  z-index: 1;
+  box-shadow: 0 0 0 1px var(--color-border-strong);
+}
+
+/* Active color: dark outer ring and light inner ring, readable on any color. */
+.palette__swatch[aria-selected='true'] {
+  z-index: 1;
+  box-shadow:
+    inset 0 0 0 1px var(--color-swatch-ring-dark),
+    inset 0 0 0 3px var(--color-swatch-ring-light),
+    0 0 0 1px var(--color-swatch-ring-dark);
+}
+
+.palette__swatch:focus-visible {
+  z-index: 2;
+  outline-offset: 1px;
+}
+
+.palette__tooltip {
+  position: absolute;
+  top: calc(var(--swatch-row) * (var(--size-swatch) + var(--size-swatch-gap)));
+  left: calc(
+    var(--swatch-column) * (var(--size-swatch) + var(--size-swatch-gap)) +
+      var(--size-swatch) / 2
+  );
+  z-index: var(--z-popover);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-popover);
+  white-space: nowrap;
+  translate: -50% calc(-100% - var(--space-2));
+  pointer-events: none;
+}
+
+.palette__mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.palette__active {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border);
+}
+
+.palette__active-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.palette__preview {
+  flex: none;
+  width: var(--size-swatch-preview);
+  height: var(--size-swatch-preview);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-control);
+}
+
+.palette__active-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.palette__active-name,
+.palette__active-hex {
+  margin: 0;
+}
+
+.palette__active-name {
+  font-weight: var(--font-weight-medium);
+}
+
+.palette__active-hex {
+  color: var(--color-text-muted);
+}
+
+/* The native color input is hidden behind a button-like label that opens it. */
+.palette__picker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: var(--size-control);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-control);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--easing-standard);
+}
+
+.palette__picker:hover {
+  background: var(--color-surface-hover);
+}
+
+.palette__picker:active {
+  background: var(--color-surface-active);
+}
+
+.palette__picker:has(:focus-visible) {
+  outline: var(--focus-ring-width) solid var(--color-focus);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.palette__picker-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+/* ------------------------------------------------------------------ */
+/* Dialogs.                                                            */
+/* ------------------------------------------------------------------ */
+
+.new-scene__size {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.new-scene__legend {
+  margin-bottom: var(--space-3);
+  padding: 0;
+  font-weight: var(--font-weight-medium);
+}
+
+.new-scene__axes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.new-scene__help {
+  margin: var(--space-3) 0;
+  color: var(--color-text-muted);
+}
+
+.new-scene__presets {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.shortcuts__groups {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-6);
+}
+
+.shortcuts__title {
+  margin: 0 0 var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+}
+
+.shortcuts__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.shortcuts__entry {
+  display: flex;
+  flex-direction: column;
+}
+
+.shortcuts__entry dt,
+.shortcuts__entry dd {
+  margin: 0;
+}
+
+.shortcuts__keys {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  color: var(--color-accent);
+}
+
+/* Wider than the default dialog: two columns of shortcuts. */
+.dialog.shortcuts {
+  width: min(calc(var(--size-text-max) + var(--space-16)), calc(100vw - var(--space-8)));
+}
+
+/* ------------------------------------------------------------------ */
+/* Full-screen and in-viewport messages.                               */
+/* ------------------------------------------------------------------ */
+
+.app-notice {
+  display: flex;
+}
+
+/* Full-screen message: fills the window height so that the text sits in the middle. */
+.app-notice > .notice {
+  min-height: 100vh;
+}
+
+.notice {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: var(--space-6) var(--space-4);
+  background: var(--color-bg);
+}
+
+.notice__content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-4);
+  max-width: var(--size-text-max);
+  font-size: var(--font-size-md);
+  line-height: var(--line-height-body);
+  text-align: center;
+}
+
+.notice__icon {
+  display: flex;
+  color: var(--color-warning);
+}
+
+.notice__icon .icon {
+  width: var(--size-swatch-preview);
+  height: var(--size-swatch-preview);
+}
+
+.notice__message p {
+  margin: 0;
+}
+
+.notice__title {
+  margin: 0 0 var(--space-2);
+  font-size: var(--font-size-xl);
+  font-weight: var(--font-weight-semibold);
+}

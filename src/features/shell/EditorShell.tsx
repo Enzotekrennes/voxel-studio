@@ -1,0 +1,300 @@
+/**
+ * Editor shell: lays out the top bar, the tool column, the 3D viewport, the palette
+ * panel and the slot of the step timeline; wires the viewport to the editing tools,
+ * runs the keyboard shortcuts and hosts the dialogs and messages. Exposes `EditorShell`.
+ * Below 1024px of width, or without WebGL 2, a full-screen message replaces the editor.
+ * File formats, storage and steps are not handled here: they plug in through props.
+ */
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+
+import { ToastRegion, toast } from '../../components/ui';
+import {
+  attachEditingController,
+  attachEditingShortcuts,
+  editingStore,
+  useEditingStore,
+} from '../editing';
+import { createScene } from '../scene';
+import { Viewport, isWebGL2Available, type ViewportEngine } from '../viewport';
+
+import {
+  FILE_ACTION_DESCRIPTIONS,
+  type FileActionId,
+  type FileActions,
+} from './file-actions';
+import { NewSceneDialog } from './NewSceneDialog';
+import { Notice } from './Notice';
+import { PalettePanel } from './PalettePanel';
+import { DEFAULT_SCENE_SIZE } from './scene-size';
+import { attachShellShortcuts, type ShellShortcut } from './shell-shortcuts';
+import { ShortcutsDialog } from './ShortcutsDialog';
+import { TOOL_DESCRIPTIONS, Toolbar } from './Toolbar';
+import { TopBar } from './TopBar';
+import { useWideWindow } from './use-wide-window';
+import { ViewportErrorBoundary } from './ViewportErrorBoundary';
+import './shell.css';
+
+/** Props of {@link EditorShell}. */
+export interface EditorShellProps {
+  /**
+   * Handlers of the file actions of the top bar (open, save, import, export, capture).
+   * Missing actions are shown disabled. Keep the object stable across renders.
+   */
+  readonly fileActions?: FileActions;
+  /**
+   * Content of the bottom band, under the viewport and the side panels: the step
+   * timeline. The band is not rendered while this is absent.
+   */
+  readonly timeline?: ReactNode;
+}
+
+/** No file action plugged in yet. */
+const NO_FILE_ACTIONS: FileActions = {};
+
+/** Dialog shown over the editor, if any. */
+type OpenDialog = 'newScene' | 'shortcuts' | null;
+
+/**
+ * Moves the keyboard focus to the 3D view: its canvas, which takes the camera keys, or
+ * the viewport area itself when the canvas is missing (3D failed to start).
+ */
+function focusViewport(area: HTMLElement | null): void {
+  const canvas = area?.querySelector('canvas');
+  if (canvas instanceof HTMLCanvasElement) canvas.focus();
+  else area?.focus();
+}
+
+/** Opens the empty 32³ scene of the first launch, unless a scene is already open. */
+function openFirstScene(): void {
+  if (editingStore.getState().session !== null) return;
+  editingStore.getState().openScene(
+    createScene({
+      x: DEFAULT_SCENE_SIZE,
+      y: DEFAULT_SCENE_SIZE,
+      z: DEFAULT_SCENE_SIZE,
+    }),
+  );
+}
+
+/** The editor itself, for windows of 1024px and more with WebGL 2. */
+function Editor({
+  fileActions,
+  timeline,
+}: Required<Pick<EditorShellProps, 'fileActions'>> & Pick<EditorShellProps, 'timeline'>) {
+  const session = useEditingStore((state) => state.session);
+  const activeTool = useEditingStore((state) => state.activeTool);
+  const [dialog, setDialog] = useState<OpenDialog>(null);
+  const [pendingAction, setPendingAction] = useState<FileActionId | null>(null);
+  const viewportRef = useRef<HTMLElement>(null);
+  const engineRef = useRef<ViewportEngine | null>(null);
+  const detachController = useRef<(() => void) | null>(null);
+  const rebuildFrame = useRef<number | null>(null);
+
+  useEffect(openFirstScene, []);
+
+  useEffect(
+    () => () => {
+      if (rebuildFrame.current !== null) cancelAnimationFrame(rebuildFrame.current);
+    },
+    [],
+  );
+
+  // The viewport takes the focus at start (design.md), once the first scene is shown,
+  // so that the camera keys and the shortcuts work at once.
+  const sceneShown = session !== null;
+  const initialFocusDone = useRef(false);
+  useEffect(() => {
+    if (!sceneShown || initialFocusDone.current) return;
+    initialFocusDone.current = true;
+    focusViewport(viewportRef.current);
+  }, [sceneShown]);
+
+  // Stable identity: the viewport recreates its engine when this callback changes.
+  const connectEngine = useCallback((engine: ViewportEngine | null) => {
+    detachController.current?.();
+    detachController.current = engine === null ? null : attachEditingController(engine);
+    engineRef.current = engine;
+  }, []);
+
+  const redrawPalette = useCallback(() => {
+    // The color picker fires many changes per second: redraw at most once per frame.
+    if (rebuildFrame.current !== null) return;
+    rebuildFrame.current = requestAnimationFrame(() => {
+      rebuildFrame.current = null;
+      engineRef.current?.rebuildAllChunks();
+    });
+  }, []);
+
+  const runFileAction = (id: FileActionId): boolean => {
+    const handler = fileActions[id];
+    if (handler === undefined || session === null) return false;
+    if (pendingAction !== null) return true;
+    setPendingAction(id);
+    const context = { scene: session.scene, engine: engineRef.current };
+    Promise.resolve()
+      .then(() => handler(context))
+      .catch((error: unknown) => {
+        console.error(`File action "${id}" failed.`, error);
+        toast.error(
+          `« ${FILE_ACTION_DESCRIPTIONS[id].label} » a échoué de façon inattendue. Réessayez ; si le problème persiste, rechargez la page.`,
+        );
+      })
+      .finally(() => {
+        setPendingAction(null);
+      });
+    return true;
+  };
+
+  const runShellShortcut = useEffectEvent((shortcut: ShellShortcut): boolean => {
+    if (shortcut === 'newScene') setDialog('newScene');
+    else if (shortcut === 'help') setDialog('shortcuts');
+    else return runFileAction(shortcut);
+    return true;
+  });
+
+  // Shortcuts are off while a dialog is open: its keys belong to the dialog.
+  useEffect(() => {
+    if (dialog !== null) return;
+    const detachEditing = attachEditingShortcuts();
+    const detachShell = attachShellShortcuts((shortcut) => runShellShortcut(shortcut));
+    return () => {
+      detachEditing();
+      detachShell();
+    };
+  }, [dialog]);
+
+  const toolHint = TOOL_DESCRIPTIONS.find((tool) => tool.id === activeTool)?.hint ?? '';
+
+  return (
+    <div className="editor">
+      <a
+        className="skip-link"
+        href="#viewport"
+        onClick={(event) => {
+          event.preventDefault();
+          focusViewport(viewportRef.current);
+        }}
+      >
+        Aller au viewport
+      </a>
+
+      <div className="editor__top">
+        <TopBar
+          fileActions={fileActions}
+          pendingAction={pendingAction}
+          onFileAction={runFileAction}
+          onNewScene={() => {
+            setDialog('newScene');
+          }}
+          onShowShortcuts={() => {
+            setDialog('shortcuts');
+          }}
+        />
+      </div>
+
+      <div className="editor__tools">
+        <Toolbar />
+      </div>
+
+      <main
+        id="viewport"
+        ref={viewportRef}
+        className="editor__viewport"
+        // Not a tab stop: the canvas inside is. Focusable by script when 3D failed.
+        tabIndex={-1}
+        aria-label="Vue 3D de la scène"
+        aria-describedby="viewport-hint"
+      >
+        <ViewportErrorBoundary>
+          {session === null ? null : (
+            <Viewport scene={session.scene} onEngineChange={connectEngine} />
+          )}
+        </ViewportErrorBoundary>
+        <p id="viewport-hint" className="viewport-hint">
+          <span>{toolHint}</span>
+          <span className="viewport-hint__secondary">
+            Clic droit glissé : tourner · Molette : zoom
+          </span>
+        </p>
+        <ToastRegion />
+      </main>
+
+      <div className="editor__palette">
+        {session === null ? null : (
+          <PalettePanel palette={session.scene.palette} onColorEdited={redrawPalette} />
+        )}
+      </div>
+
+      {timeline === undefined ? null : (
+        <footer className="editor__timeline">{timeline}</footer>
+      )}
+
+      <NewSceneDialog
+        open={dialog === 'newScene'}
+        onClose={() => {
+          setDialog(null);
+        }}
+      />
+      <ShortcutsDialog
+        open={dialog === 'shortcuts'}
+        onClose={() => {
+          setDialog(null);
+        }}
+      />
+    </div>
+  );
+}
+
+/**
+ * Renders the whole editor, or the full-screen message that replaces it when the window
+ * is narrower than 1024px or the browser has no WebGL 2. On first launch, opens an
+ * empty 32 × 32 × 32 scene with the default palette.
+ *
+ * @param props - See {@link EditorShellProps}.
+ * @returns The editor or the message.
+ * @remarks Listens to the keyboard on the window (tool, undo/redo, new scene, help and
+ *   available file shortcuts) while no dialog is open.
+ */
+export function EditorShell({
+  fileActions = NO_FILE_ACTIONS,
+  timeline,
+}: EditorShellProps) {
+  const wide = useWideWindow();
+  const [webglAvailable] = useState(isWebGL2Available);
+
+  if (!webglAvailable) {
+    return (
+      <main className="app-notice">
+        <Notice tone="alert">
+          <p>
+            Ce navigateur ne peut pas afficher la 3D (WebGL 2 désactivé ou absent).
+            Essayez une version récente de Chrome, Firefox ou Edge.
+          </p>
+        </Notice>
+      </main>
+    );
+  }
+
+  if (!wide) {
+    return (
+      <main className="app-notice">
+        <Notice tone="info">
+          <h1 className="notice__title">Voxel Studio</h1>
+          <p>
+            Voxel Studio se manipule à la souris et au clavier, sur un écran d&apos;au
+            moins 1024&nbsp;px de large.
+          </p>
+        </Notice>
+      </main>
+    );
+  }
+
+  return <Editor fileActions={fileActions} timeline={timeline} />;
+}

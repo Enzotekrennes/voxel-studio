@@ -4,5 +4,3 @@ playwright-report
 test-results
 docs
 brief.md
-# Owned by the design task; reformat it there (3 lines differ) and drop this entry.
-src/styles/tokens.css

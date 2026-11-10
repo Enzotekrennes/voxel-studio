@@ -75,6 +75,11 @@
      main text 11.5:1. Selection is also marked by shape (indicator bar), not color only. */
   --color-accent-soft: #3a2c17;
 
+  /* Active palette swatch: a light ring inside a dark ring, so the mark reads on any of
+     the 255 colors (one of the two rings always contrasts at least 3:1 with the swatch). */
+  --color-swatch-ring-light: #ffffff;
+  --color-swatch-ring-dark: #000000;
+
   /* Keyboard focus ring, deliberately a different hue from the accent so "focused"
      never reads as "selected": 8.3:1 on surface, 7.5:1 on surface-raised. */
   --color-focus: #7db8ff;
@@ -131,10 +136,10 @@
   /* ------------------------------------------------------------------ */
 
   /* System stacks: no web font to download, works offline, native rendering. */
-  --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
-    sans-serif;
+  --font-ui:
+    system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   /* Numbers that must align (coordinates, hex codes, voxel counts). */
-  --font-mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+  --font-mono: ui-monospace, 'Cascadia Mono', 'SF Mono', Menlo, Consolas, monospace;
 
   /* Shortcut hints, coordinates overlay, step numbers. */
   --font-size-xs: 0.75rem; /* 12px */
@@ -210,6 +215,10 @@
   --size-swatch: 15px;
   /* Gap between palette swatches. */
   --size-swatch-gap: 1px;
+  /* Side of the drawn icons: 20px grid, 1.5px stroke (see docs/design.md). */
+  --size-icon: 20px;
+  /* Preview of the active color in the palette panel. */
+  --size-swatch-preview: 40px;
   /* Width of one step block in the timeline. */
   --size-step: 40px;
   /* Narrowest window the editor supports; below it a notice replaces the editor. */

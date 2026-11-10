@@ -1,0 +1,83 @@
+/*
+ * Toasts: raised messages stacked at the bottom right, status shown by a colored left
+ * border, an icon and the text itself.
+ */
+
+.toast-region {
+  position: absolute;
+  right: var(--space-4);
+  bottom: var(--space-4);
+  z-index: var(--z-toast);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-2);
+  max-width: calc(100% - var(--space-8));
+  pointer-events: none;
+}
+
+.toast {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  /* As wide as the text needs, up to a reading width, so short messages stay compact. */
+  max-width: min(var(--size-text-max), 100%);
+  padding: var(--space-3) var(--space-2) var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-left: var(--indicator-width) solid var(--toast-tone);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-popover);
+  color: var(--color-text);
+  pointer-events: auto;
+  animation: toast-enter var(--duration-base) var(--easing-standard);
+}
+
+@keyframes toast-enter {
+  from {
+    opacity: 0;
+    translate: 0 var(--space-2);
+  }
+}
+
+.toast--info {
+  --toast-tone: var(--color-info);
+}
+
+.toast--success {
+  --toast-tone: var(--color-success);
+}
+
+.toast--warning {
+  --toast-tone: var(--color-warning);
+}
+
+.toast--error {
+  --toast-tone: var(--color-danger);
+}
+
+.toast__icon {
+  display: flex;
+  padding-top: var(--space-1);
+  color: var(--toast-tone);
+}
+
+.toast__icon .icon {
+  width: var(--size-icon);
+  height: var(--size-icon);
+}
+
+.toast__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding-top: var(--space-1);
+}
+
+.toast__message {
+  margin: 0;
+  font-size: var(--font-size-md);
+  line-height: var(--line-height-body);
+}

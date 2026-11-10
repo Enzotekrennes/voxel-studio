@@ -1,0 +1,412 @@
+/**
+ * Component tests of the editor shell, with the 3D view replaced by a stub (the test DOM
+ * has no WebGL): first scene, tools, palette, "Nouvelle scène" dialog, undo/redo
+ * buttons, shortcut help, file-action extension point and narrow-window message.
+ */
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+
+import { clearToasts } from '../../components/ui';
+import { editingStore } from '../editing';
+import { createCommand, type Scene } from '../scene';
+import type { ViewportEngine, ViewportProps } from '../viewport';
+
+import { EditorShell } from './EditorShell';
+import type { FileActionContext } from './file-actions';
+import { stubBrowser } from './test-support';
+
+/** Calls made by the shell to the stub engine of the viewport. */
+const engineCalls = vi.hoisted(() => ({ rebuildAllChunks: 0, mounts: 0 }));
+
+vi.mock('../viewport', async (importOriginal) => {
+  const { useEffect } = await import('react');
+  const original = await importOriginal<typeof import('../viewport')>();
+  /** Stand-in of the viewport: hands a minimal engine to the shell, draws nothing. */
+  function StubViewport({ scene, onEngineChange }: ViewportProps) {
+    useEffect(() => {
+      engineCalls.mounts += 1;
+      const engine = {
+        scene,
+        canvas: document.createElement('canvas'),
+        pointerRay: () => null,
+        setCursor: () => undefined,
+        syncChunks: () => undefined,
+        onCameraChange: () => () => undefined,
+        rebuildAllChunks: () => {
+          engineCalls.rebuildAllChunks += 1;
+        },
+      };
+      // The shell only uses these members of the engine; the stub has no WebGL to offer.
+      onEngineChange?.(engine as unknown as ViewportEngine);
+      return () => {
+        onEngineChange?.(null);
+      };
+    }, [scene, onEngineChange]);
+    return <canvas data-testid="viewport-stub" tabIndex={0} />;
+  }
+  return { ...original, Viewport: StubViewport, isWebGL2Available: () => true };
+});
+
+/** Scene currently open in the editing store. */
+function openScene(): Scene {
+  const scene = editingStore.getState().session?.scene;
+  if (scene === undefined) throw new Error('No scene is open.');
+  return scene;
+}
+
+beforeEach(() => {
+  stubBrowser(true);
+  editingStore.getState().closeScene();
+  editingStore.getState().setActiveTool('add');
+  editingStore.getState().setActiveColor(1);
+  engineCalls.rebuildAllChunks = 0;
+  engineCalls.mounts = 0;
+});
+
+afterEach(() => {
+  act(() => {
+    clearToasts();
+  });
+  vi.unstubAllGlobals();
+});
+
+describe('layout', () => {
+  test('opens an empty 32³ scene on first launch and focuses the viewport', () => {
+    render(<EditorShell />);
+
+    expect(openScene().grid.size).toEqual({ x: 32, y: 32, z: 32 });
+    expect(screen.getByTestId('viewport-stub')).toHaveFocus();
+    expect(screen.getByRole('banner')).toHaveTextContent('Voxel Studio');
+    expect(screen.getByRole('toolbar', { name: 'Outils' })).toBeInTheDocument();
+    expect(screen.getByRole('complementary', { name: 'Palette' })).toBeInTheDocument();
+    expect(screen.queryByRole('contentinfo')).toBeNull();
+  });
+
+  test('renders the timeline slot only when given', () => {
+    render(<EditorShell timeline={<p>Frise</p>} />);
+    expect(screen.getByRole('contentinfo')).toHaveTextContent('Frise');
+  });
+
+  test('replaces the editor with a message below 1024px of width', () => {
+    stubBrowser(false);
+    render(<EditorShell />);
+
+    expect(screen.getByRole('main')).toHaveTextContent(
+      "Voxel Studio se manipule à la souris et au clavier, sur un écran d'au moins 1024 px de large.",
+    );
+    expect(screen.queryByTestId('viewport-stub')).toBeNull();
+  });
+
+  test('offers a skip link to the viewport as the first element', () => {
+    render(<EditorShell />);
+    const skip = screen.getByRole('link', { name: 'Aller au viewport' });
+    expect(document.querySelector('a, button, [tabindex]')).toBe(skip);
+    screen.getByRole('button', { name: 'Nouveau' }).focus();
+    fireEvent.click(skip);
+    expect(screen.getByTestId('viewport-stub')).toHaveFocus();
+  });
+});
+
+describe('tools', () => {
+  test('selects a tool by click and shows it pressed', () => {
+    render(<EditorShell />);
+    fireEvent.click(screen.getByRole('button', { name: 'Supprimer' }));
+
+    expect(editingStore.getState().activeTool).toBe('remove');
+    expect(screen.getByRole('button', { name: 'Supprimer' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.getByRole('button', { name: 'Ajouter' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+    expect(screen.getByText('Clic : supprimer le voxel visé')).toBeInTheDocument();
+  });
+
+  test('follows the tool shortcuts and moves between tools with the arrows', () => {
+    render(<EditorShell />);
+    fireEvent.keyDown(window, { key: 'p' });
+    const paint = screen.getByRole('button', { name: 'Peindre' });
+    expect(paint).toHaveAttribute('aria-pressed', 'true');
+    expect(paint).toHaveAttribute('tabindex', '0');
+
+    paint.focus();
+    fireEvent.keyDown(paint, { key: 'ArrowDown' });
+    expect(screen.getByRole('button', { name: 'Ajouter' })).toHaveFocus();
+  });
+});
+
+describe('palette', () => {
+  test('shows 255 colors and selects one by click', () => {
+    render(<EditorShell />);
+    expect(screen.getAllByRole('gridcell')).toHaveLength(255);
+
+    const swatch = screen.getByRole('gridcell', { name: /^Couleur 42,/ });
+    fireEvent.click(swatch);
+
+    expect(editingStore.getState().activeColor).toBe(42);
+    expect(swatch).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('Couleur 42')).toBeInTheDocument();
+  });
+
+  test('selects with the keyboard: arrows move, Enter chooses', () => {
+    render(<EditorShell />);
+    const first = screen.getByRole('gridcell', { name: /^Couleur 1,/ });
+    expect(first).toHaveAttribute('tabindex', '0');
+    first.focus();
+    fireEvent.keyDown(first, { key: 'ArrowRight' });
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'ArrowDown' });
+
+    const target = screen.getByRole('gridcell', { name: /^Couleur 18,/ });
+    expect(target).toHaveFocus();
+    expect(editingStore.getState().activeColor).toBe(1);
+    fireEvent.keyDown(target, { key: 'Enter' });
+    expect(editingStore.getState().activeColor).toBe(18);
+  });
+
+  test('stops at the edges of the grid', () => {
+    render(<EditorShell />);
+    const first = screen.getByRole('gridcell', { name: /^Couleur 1,/ });
+    first.focus();
+    fireEvent.keyDown(first, { key: 'ArrowLeft' });
+    fireEvent.keyDown(first, { key: 'ArrowUp' });
+    expect(first).toHaveFocus();
+    fireEvent.keyDown(first, { key: 'End', ctrlKey: true });
+    expect(screen.getByRole('gridcell', { name: /^Couleur 255,/ })).toHaveFocus();
+  });
+
+  test('edits the active color from its hex code and redraws the voxels', async () => {
+    render(<EditorShell />);
+    fireEvent.click(screen.getByRole('gridcell', { name: /^Couleur 42,/ }));
+    const hexField = screen.getByLabelText('Code hexadécimal');
+    fireEvent.change(hexField, { target: { value: '#12AB9C' } });
+    fireEvent.keyDown(hexField, { key: 'Enter' });
+
+    expect(openScene().palette.getColor(42)).toEqual({ r: 18, g: 171, b: 156, a: 255 });
+    expect(
+      screen.getByRole('gridcell', { name: 'Couleur 42, #12AB9C' }),
+    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(engineCalls.rebuildAllChunks).toBe(1);
+    });
+  });
+
+  test('refuses an invalid hex code with a message and keeps the color', () => {
+    render(<EditorShell />);
+    const before = openScene().palette.getColor(1);
+    const hexField = screen.getByLabelText('Code hexadécimal');
+    fireEvent.change(hexField, { target: { value: '#12' } });
+    fireEvent.blur(hexField);
+
+    expect(
+      screen.getByText('Format attendu : #RRGGBB, par exemple #8F6A4B.'),
+    ).toBeVisible();
+    expect(hexField).toHaveAttribute('aria-invalid', 'true');
+    expect(openScene().palette.getColor(1)).toEqual(before);
+  });
+
+  test('edits the active color from the color picker', () => {
+    render(<EditorShell />);
+    const picker = screen.getByLabelText('Modifier la couleur 1');
+    fireEvent.change(picker, { target: { value: '#ff8800' } });
+    expect(openScene().palette.getColor(1)).toEqual({ r: 255, g: 136, b: 0, a: 255 });
+  });
+});
+
+describe('Nouvelle scène dialog', () => {
+  /** Opens the dialog from the top bar and returns its X, Y and Z fields. */
+  function openDialog() {
+    fireEvent.click(screen.getByRole('button', { name: 'Nouveau' }));
+    const dialog = screen.getByRole('dialog', { name: 'Nouvelle scène' });
+    return {
+      dialog,
+      x: screen.getByLabelText('Largeur (X)'),
+      y: screen.getByLabelText('Hauteur (Y)'),
+      z: screen.getByLabelText('Profondeur (Z)'),
+      create: screen.getByRole('button', { name: 'Créer la scène' }),
+    };
+  }
+
+  test.each([
+    ['0', 'Entre 1 et 256.'],
+    ['300', 'Entre 1 et 256.'],
+    ['', 'Saisissez une taille.'],
+    ['1.5', 'Saisissez un nombre entier.'],
+  ])('refuses a size of %j with "%s" and creates nothing', (text, message) => {
+    render(<EditorShell />);
+    const sceneBefore = openScene();
+    const { dialog, x, create } = openDialog();
+    fireEvent.change(x, { target: { value: text } });
+
+    expect(screen.getByText(message)).toBeVisible();
+    expect(x).toHaveAttribute('aria-invalid', 'true');
+    expect(create).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(create);
+    fireEvent.submit(create.closest('form') ?? dialog);
+
+    expect(openScene()).toBe(sceneBefore);
+    expect(dialog).toHaveAttribute('open');
+  });
+
+  test('creates the scene with the typed size and shows it in the viewport', () => {
+    render(<EditorShell />);
+    const sceneBefore = openScene();
+    const mountsBefore = engineCalls.mounts;
+    const { dialog, x, y, create } = openDialog();
+    fireEvent.change(x, { target: { value: '16' } });
+    fireEvent.change(y, { target: { value: '8' } });
+    fireEvent.click(create);
+
+    const created = openScene();
+    expect(created).not.toBe(sceneBefore);
+    expect(created.grid.size).toEqual({ x: 16, y: 8, z: 32 });
+    expect(dialog).not.toHaveAttribute('open');
+    expect(engineCalls.mounts).toBe(mountsBefore + 1);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Nouvelle scène de 16 × 8 × 32 voxels.',
+    );
+  });
+
+  test('fills the three axes from a preset', () => {
+    render(<EditorShell />);
+    const { x, y, z } = openDialog();
+    fireEvent.click(screen.getByRole('button', { name: '64³' }));
+    expect([x, y, z].map((input) => (input as HTMLInputElement).value)).toEqual([
+      '64',
+      '64',
+      '64',
+    ]);
+  });
+
+  test('closes without creating anything on Annuler, and opens with Ctrl+Alt+N', () => {
+    render(<EditorShell />);
+    const sceneBefore = openScene();
+    fireEvent.keyDown(window, { key: 'n', ctrlKey: true, altKey: true });
+    const dialog = screen.getByRole('dialog', { name: 'Nouvelle scène' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Annuler' }));
+
+    expect(dialog).not.toHaveAttribute('open');
+    expect(openScene()).toBe(sceneBefore);
+  });
+
+  test('turns the tool shortcuts off while open', () => {
+    render(<EditorShell />);
+    openDialog();
+    fireEvent.keyDown(window, { key: 'e' });
+    expect(editingStore.getState().activeTool).toBe('add');
+  });
+});
+
+describe('top bar', () => {
+  test('enables undo and redo with the history and runs them', () => {
+    render(<EditorShell />);
+    const undo = screen.getByRole('button', { name: 'Annuler' });
+    const redo = screen.getByRole('button', { name: 'Rétablir' });
+    expect(undo).toHaveAttribute('aria-disabled', 'true');
+    expect(redo).toHaveAttribute('aria-disabled', 'true');
+
+    act(() => {
+      const scene = openScene();
+      editingStore
+        .getState()
+        .execute(createCommand(scene.grid, [{ x: 1, y: 0, z: 1, color: 5, step: 1 }]));
+    });
+    expect(undo).not.toHaveAttribute('aria-disabled');
+    fireEvent.click(undo);
+
+    expect(openScene().grid.getVoxel(1, 0, 1).color).toBe(0);
+    expect(redo).not.toHaveAttribute('aria-disabled');
+    fireEvent.click(redo);
+    expect(openScene().grid.getVoxel(1, 0, 1).color).toBe(5);
+  });
+
+  test('shows the file actions disabled until a handler is plugged in', () => {
+    render(<EditorShell />);
+    for (const name of [
+      'Ouvrir',
+      'Enregistrer',
+      'Importer .vox',
+      'Exporter',
+      'Capture PNG',
+    ]) {
+      const button = screen.getByRole('button', { name });
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+      expect(button).toHaveAccessibleDescription(
+        expect.stringContaining('Pas encore disponible'),
+      );
+    }
+  });
+
+  test('runs a plugged file action with the scene, from its button and its shortcut', async () => {
+    const save = vi.fn((context: FileActionContext) => {
+      expect(context.scene).toBeDefined();
+    });
+    let finishExport: () => void = () => undefined;
+    const exportGlb = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishExport = resolve;
+        }),
+    );
+    render(<EditorShell fileActions={{ save, exportGlb }} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }));
+    await waitFor(() => {
+      expect(save).toHaveBeenCalledOnce();
+    });
+    const context = save.mock.calls[0]?.[0];
+    expect(context?.scene).toBe(openScene());
+    expect(context?.engine).not.toBeNull();
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Enregistrer' })).not.toHaveAttribute(
+        'aria-busy',
+      );
+    });
+    fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+    await waitFor(() => {
+      expect(save).toHaveBeenCalledTimes(2);
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Exporter' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '.glb avec étapes' }));
+    expect(
+      await screen.findByRole('button', { name: 'Exporter en cours' }),
+    ).toHaveAttribute('aria-busy', 'true');
+    act(() => {
+      finishExport();
+    });
+    expect(await screen.findByRole('button', { name: 'Exporter' })).not.toHaveAttribute(
+      'aria-busy',
+    );
+    expect(screen.queryByRole('menuitem', { name: '.vox' })).toBeNull();
+  });
+
+  test('reports a failing file action as an error message', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    render(
+      <EditorShell
+        fileActions={{
+          capturePng: () => {
+            throw new Error('GPU lost');
+          },
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Capture PNG' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '« Capture PNG » a échoué de façon inattendue.',
+    );
+    consoleError.mockRestore();
+  });
+
+  test('opens the shortcut help with "?" and closes it with Fermer', () => {
+    render(<EditorShell />);
+    fireEvent.keyDown(window, { key: '?' });
+    const dialog = screen.getByRole('dialog', { name: 'Raccourcis' });
+    expect(dialog).toHaveTextContent('Ctrl+Alt+N');
+    fireEvent.click(screen.getByRole('button', { name: 'Fermer' }));
+    expect(dialog).not.toHaveAttribute('open');
+  });
+});

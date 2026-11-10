@@ -1,7 +1,9 @@
 /**
- * Helpers shared by the end-to-end tests. Not a test file.
+ * Helpers shared by the end-to-end tests: decoding canvas screenshots, pointing at the
+ * 3D view, and opening the editor in a state where canvas screenshots can be compared.
+ * Not a test file.
  */
-import type { Locator, Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 /**
  * Counts the distinct pixel colors of an element as it appears on screen.
@@ -28,4 +30,90 @@ export async function countDistinctColors(page: Page, target: Locator): Promise<
     );
     return new Set(pixels).size;
   }, screenshot.toString('base64'));
+}
+
+/** A point of the page, in CSS pixels. */
+export interface PagePoint {
+  readonly x: number;
+  readonly y: number;
+}
+
+/**
+ * Points of the 3D view used by the tests.
+ *
+ * - `center`: the middle of the canvas. The camera of a new scene looks at the middle of
+ *   the grid from above, so the ray through this point reaches the ground inside the
+ *   grid; after a voxel is laid there, the same ray hits that voxel, and a voxel laid on
+ *   the face it hits is the first one the ray meets next time. Clicking it again and
+ *   again therefore stacks, removes or paints along one line of sight, whatever the
+ *   exact camera angle.
+ * - `away`: near the top left corner of the canvas, over the backdrop above the table,
+ *   where no cursor is drawn.
+ *
+ * @param canvas - The canvas of the viewport.
+ * @returns The two points.
+ * @throws Error when the canvas is not displayed.
+ */
+export async function viewportPoints(
+  canvas: Locator,
+): Promise<{ readonly center: PagePoint; readonly away: PagePoint }> {
+  const box = await canvas.boundingBox();
+  if (box === null) throw new Error('The viewport canvas is not displayed.');
+  return {
+    center: { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+    away: { x: box.x + 24, y: box.y + 24 },
+  };
+}
+
+/**
+ * Opens the editor and waits until the 3D view is drawn. Hides what is drawn over the
+ * canvas and changes with the interface rather than with the scene (tool hint, messages,
+ * focus ring), so that two canvas screenshots differ only when the scene does.
+ *
+ * @param page - Page of the test.
+ * @returns The canvas of the viewport.
+ */
+export async function openEditor(page: Page): Promise<Locator> {
+  await page.goto('/');
+  await page.addStyleTag({
+    content:
+      '.viewport-hint, .toast-region { visibility: hidden !important; } canvas { outline: none !important; }',
+  });
+  const canvas = page.locator('canvas');
+  await expect.poll(() => countDistinctColors(page, canvas)).toBeGreaterThan(200);
+  return canvas;
+}
+
+/**
+ * Clicks with the left button at a point of the page, then moves the pointer away so
+ * that the hover cursor does not show in the next screenshot.
+ *
+ * @param page - Page of the test.
+ * @param at - Where to click.
+ * @param away - Where to leave the pointer afterwards.
+ */
+export async function clickAndLeave(
+  page: Page,
+  at: PagePoint,
+  away: PagePoint,
+): Promise<void> {
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.mouse.move(away.x, away.y);
+}
+
+/**
+ * Waits until the canvas shows exactly a previous screenshot, or something else.
+ *
+ * @param canvas - The canvas of the viewport.
+ * @param reference - Screenshot to compare with.
+ * @param same - `true` to wait for an identical image, `false` for a different one.
+ */
+export async function expectCanvas(
+  canvas: Locator,
+  reference: Buffer,
+  same: boolean,
+): Promise<void> {
+  await expect.poll(async () => (await canvas.screenshot()).equals(reference)).toBe(same);
 }

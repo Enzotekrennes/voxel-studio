@@ -1,13 +1,10 @@
 /*
- * Page-level layout: the application fills the window, without page margin or scrolling.
+ * Page-level rules: the root element fills the window. The editor layout itself lives
+ * in the shell feature (src/features/shell/shell.css).
  */
 
-body {
-  margin: 0;
-  background: var(--color-bg);
-}
-
-.app {
-  position: fixed;
-  inset: 0;
+html,
+body,
+#root {
+  min-height: 100%;
 }
