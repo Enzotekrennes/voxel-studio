@@ -3,10 +3,12 @@
  * step a voxel carries is read back from the `.voxstudio` file that "Enregistrer"
  * downloads; what the replay shows is checked against canvas screenshots of reference
  * scenes opened from hand-made files (a scene viewed up to step 2 must look exactly like
- * a scene that has only steps 1 and 2). Opening another file during a replay is tested
- * with both answers to the confirmation asked over an unsaved scene: accepted, the scene
- * is replaced; declined, the scene, the replay and the edit lock stay as they were.
- * Screenshots go to `tests/evidence/f2/`.
+ * a scene that has only steps 1 and 2). The replay itself (F2.3) is played on a clock
+ * driven by the test, so that each step stays on screen for as long as its picture takes
+ * to compare, however busy the machine is; real time is left to F2.3b. Opening another
+ * file during a replay is tested with both answers to the confirmation asked over an
+ * unsaved scene: accepted, the scene is replaced; declined, the scene, the replay and
+ * the edit lock stay as they were. Screenshots go to `tests/evidence/f2/`.
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
@@ -24,6 +26,18 @@ import { clickAndLeave, openEditor, viewportPoints, type PagePoint } from './sup
 
 /** Folder of the screenshots kept as proof. */
 const EVIDENCE = 'tests/evidence/f2';
+
+/**
+ * Time a step stays on screen during the replay at normal speed, in milliseconds: the
+ * pace of the Blender animation the export feeds (12 frames per step at 24 per second).
+ */
+const STEP_DURATION_MS = 500;
+
+/**
+ * Time given to the page to draw after a change, in milliseconds of its own clock: more
+ * than one frame of the view (16 ms), much less than a step of the replay.
+ */
+const DRAW_MS = 50;
 
 /** Three voxels on three steps, far enough apart not to hide each other. */
 const THREE_STEPS: FileVoxel[] = [
@@ -109,6 +123,19 @@ async function shownSteps(page: Page): Promise<number[]> {
     if (!Array.isArray(recorded)) throw new Error('recordShownSteps was not called.');
     return recorded.map(Number);
   });
+}
+
+/**
+ * Stops the time of the page: from now on the timers it starts and the frames it draws
+ * only run when the test advances the clock with `page.clock.runFor`. Timers started
+ * earlier (messages on their way out) stay on real time.
+ */
+async function holdTime(page: Page): Promise<void> {
+  const now = Date.now();
+  await page.clock.install({ time: now });
+  // The clock can only be paused at a moment still ahead of it when the call arrives:
+  // a minute leaves room for any delay between this process and the page.
+  await page.clock.pauseAt(now + 60_000);
 }
 
 /** What the application asks before a file replaces a scene not saved in a file. */
@@ -250,37 +277,69 @@ test('F2.2 with the timeline on step 2 of 3, only the voxels of steps 1 and 2 ar
 test('F2.3 playing the replay shows the steps one after the other up to the last one', async ({
   page,
 }) => {
+  // References: the same scene limited to its first steps, opened from a file. Each
+  // picture is taken once the scene is announced and the view no longer shows the
+  // previous one.
   const { canvas, away } = await openScene(page, threeStepsFile());
+  await expectFooter(page, 'Étape 3 / 3 · 3 voxels');
   const full = await shot(page, canvas, away);
   await openProjectBytes(page, threeStepsFile(2));
+  await expectFooter(page, 'Étape 2 / 2 · 2 voxels');
+  await expectShows(canvas, full, false);
   const second = await shot(page, canvas, away);
   await openProjectBytes(page, threeStepsFile(1));
+  await expectFooter(page, 'Étape 1 / 1 · 1 voxel');
+  await expectShows(canvas, second, false);
   const first = await shot(page, canvas, away);
-  const references = [first, second, full];
+  expect(first.equals(full)).toBe(false);
   await openProjectBytes(page, threeStepsFile());
+  await expectFooter(page, 'Étape 3 / 3 · 3 voxels');
   await expectShows(canvas, full);
 
+  const play = page.getByRole('button', { name: 'Lire' });
+  const pause = page.getByRole('button', { name: 'Pause' });
+  const addTool = page.getByRole('button', { name: 'Ajouter' });
   await recordShownSteps(page);
-  await page.getByRole('button', { name: 'Lire' }).click();
-  await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible();
-  await expectFooter(page, 'Lecture en cours');
+  // From here the replay only advances when the test moves the clock of the page: a
+  // step that lasts half a second cannot go by while a picture is being compared.
+  await holdTime(page);
 
-  // Sample the picture while the replay runs, and keep the order of the references seen.
-  const seen: number[] = [];
-  const started = Date.now();
-  while (Date.now() - started < 4000) {
-    const current = await canvas.screenshot();
-    const found = references.findIndex((reference) => reference.equals(current));
-    if (found >= 0 && seen.at(-1) !== found) seen.push(found);
-    if (seen.at(-1) === 2 && seen.length > 1) break;
-  }
-  expect(seen).toEqual([0, 1, 2]);
-  expect(await shownSteps(page)).toEqual([1, 2, 3]);
-  await expect(page.getByRole('button', { name: 'Lire' })).toBeVisible();
+  // Playing from the last step starts over from the first one, alone on screen.
+  await play.click();
+  await page.mouse.move(away.x, away.y);
+  await page.clock.runFor(DRAW_MS);
+  await expect(pause).toBeVisible();
+  await expectFooter(page, 'Étape 1 / 3 · 1 voxel · Lecture en cours');
+  await expect(addTool).toHaveAttribute('aria-disabled', 'true');
+  await expectShows(canvas, first);
+  await canvas.screenshot({ path: `${EVIDENCE}/replay-step-1.png` });
+
+  // Just before the step is over, nothing has moved yet.
+  await page.clock.runFor(STEP_DURATION_MS - 2 * DRAW_MS);
+  await expectFooter(page, 'Étape 1 / 3 · 1 voxel · Lecture en cours');
+  await expectShows(canvas, first);
+
+  // One step later, the second voxel has joined the first.
+  await page.clock.runFor(2 * DRAW_MS);
+  await expectFooter(page, 'Étape 2 / 3 · 2 voxels · Lecture en cours');
+  await expect(pause).toBeVisible();
+  await expectShows(canvas, second);
+  await canvas.screenshot({ path: `${EVIDENCE}/replay-step-2.png` });
+
+  // One more step: the last one, where the replay stops by itself and editing is back.
+  await page.clock.runFor(STEP_DURATION_MS);
   await expectFooter(page, 'Étape 3 / 3 · 3 voxels');
-  await expect(page.getByRole('button', { name: 'Ajouter' })).not.toHaveAttribute(
-    'aria-disabled',
-  );
+  await expect(play).toBeVisible();
+  await expectShows(canvas, full);
+  await canvas.screenshot({ path: `${EVIDENCE}/replay-step-3.png` });
+  await expect(addTool).not.toHaveAttribute('aria-disabled');
+
+  // Nothing follows the last step, and the strip announced each step once, in order.
+  await page.clock.runFor(2 * STEP_DURATION_MS);
+  await expectFooter(page, 'Étape 3 / 3 · 3 voxels');
+  await expect(play).toBeVisible();
+  await expectShows(canvas, full);
+  expect(await shownSteps(page)).toEqual([1, 2, 3]);
 });
 
 test('F2.3b the replay can be paused on a step, resumed, and played at double speed', async ({
