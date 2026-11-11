@@ -3,11 +3,15 @@
  * step a voxel carries is read back from the `.voxstudio` file that "Enregistrer"
  * downloads; what the replay shows is checked against canvas screenshots of reference
  * scenes opened from hand-made files (a scene viewed up to step 2 must look exactly like
- * a scene that has only steps 1 and 2). Screenshots go to `tests/evidence/f2/`.
+ * a scene that has only steps 1 and 2). Opening another file during a replay is tested
+ * with both answers to the confirmation asked over an unsaved scene: accepted, the scene
+ * is replaced; declined, the scene, the replay and the edit lock stay as they were.
+ * Screenshots go to `tests/evidence/f2/`.
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import {
+  answerConfirmations,
   expectFooter,
   message,
   openProjectBytes,
@@ -44,6 +48,19 @@ function threeStepsFile(keep = 3): Buffer {
     stepCount: keep,
   });
 }
+
+/**
+ * Sixty voxels on sixty steps, in rows along one edge of a 16³ grid, away from the middle
+ * of the view where the tests click. At half speed their replay lasts a minute: a test
+ * can act while it plays without racing its last step, however slow the machine is.
+ */
+const SIXTY_STEPS: FileVoxel[] = Array.from({ length: 60 }, (_, index) => ({
+  x: index % 16,
+  y: 0,
+  z: 12 + Math.floor(index / 16),
+  color: 1,
+  step: index + 1,
+}));
 
 /** Screenshot of the canvas with the pointer away from the scene. */
 async function shot(page: Page, canvas: Locator, away: PagePoint): Promise<Buffer> {
@@ -92,6 +109,11 @@ async function shownSteps(page: Page): Promise<number[]> {
     if (!Array.isArray(recorded)) throw new Error('recordShownSteps was not called.');
     return recorded.map(Number);
   });
+}
+
+/** What the application asks before a file replaces a scene not saved in a file. */
+function replacementQuestion(fileName: string): string {
+  return `La scène actuelle n'est pas enregistrée dans un fichier. La remplacer par « ${fileName} » ?`;
 }
 
 test('F2.1 voxels laid before and after N carry steps 1 and 2, and the timeline shows 2 steps', async ({
@@ -345,6 +367,7 @@ test('F2.edge reloading the page in the middle of a replay brings the whole scen
 test('F2.edge opening a valid file during a replay replaces the scene and unlocks editing', async ({
   page,
 }) => {
+  const questions = answerConfirmations(page, 'accept');
   const { center, away } = await openScene(page, threeStepsFile());
   await page.getByRole('option', { name: /^Étape 1,/ }).click();
   await page.getByRole('button', { name: 'Lire' }).click();
@@ -360,6 +383,8 @@ test('F2.edge opening a valid file during a replay replaces the scene and unlock
   });
   await openProjectBytes(page, other, 'autre.voxstudio');
   await expectFooter(page, 'Étape 2 / 2 · 2 voxels');
+  // The scene replaced came from a file and a replay changes nothing: no question asked.
+  expect(questions).toEqual([]);
   await expect(page.getByRole('button', { name: 'Lire' })).toBeVisible();
   await expect(
     page.getByRole('listbox', { name: 'Étapes' }).getByRole('option'),
@@ -374,14 +399,117 @@ test('F2.edge opening a valid file during a replay replaces the scene and unlock
   await clickAndLeave(page, center, away);
   await expectFooter(page, 'Étape 2 / 2 · 3 voxels');
 
-  // Same while parked on an earlier step (replay paused there).
+  // Same while parked on an earlier step (replay paused there). The voxel just laid is in
+  // no file: this time the application asks before replacing the scene, and is told yes.
   await page.getByRole('option', { name: /^Étape 1,/ }).click();
   await expectFooter(page, 'Relecture, édition bloquée');
   await openProjectBytes(page, threeStepsFile(), 'trois.voxstudio');
   await expectFooter(page, 'Étape 3 / 3 · 3 voxels');
+  expect(questions).toEqual([replacementQuestion('trois.voxstudio')]);
   await expect(page.getByRole('button', { name: 'Ajouter' })).not.toHaveAttribute(
     'aria-disabled',
   );
+});
+
+test('F2.edge declining to replace an unsaved scene during a replay keeps the scene, the replay and the edit lock', async ({
+  page,
+}) => {
+  const questions = answerConfirmations(page, 'dismiss');
+  const { canvas, center, away } = await openScene(
+    page,
+    projectFile({ size: { x: 16, y: 16, z: 16 }, voxels: SIXTY_STEPS }),
+  );
+  await expectFooter(page, 'Étape 60 / 60 · 60 voxels');
+  const banner = page.getByRole('banner');
+  const strip = page.getByRole('listbox', { name: 'Étapes' });
+  const openButton = page.getByRole('button', { name: 'Ouvrir' });
+  const addTool = page.getByRole('button', { name: 'Ajouter' });
+
+  // One more step with one voxel: a change that no file holds.
+  await page.keyboard.press('n');
+  await clickAndLeave(page, center, away);
+  await expectFooter(page, 'Étape 61 / 61 · 61 voxels');
+  await expect(banner).toContainText('Modifications non enregistrées');
+  const other = projectFile({
+    name: 'Autre scène',
+    size: { x: 8, y: 8, z: 8 },
+    voxels: [
+      { x: 1, y: 0, z: 1, color: 5, step: 1 },
+      { x: 2, y: 0, z: 1, color: 5, step: 2 },
+    ],
+  });
+  const question = replacementQuestion('autre.voxstudio');
+
+  // While playing, at half speed: the replay lasts a minute, the answer comes during it.
+  await page.getByLabel('Vitesse de lecture').selectOption({ label: '0,5×' });
+  await recordShownSteps(page);
+  await page.getByRole('button', { name: 'Lire' }).click();
+  await expectFooter(page, 'Lecture en cours');
+  await openProjectBytes(page, other, 'autre.voxstudio');
+  await expect.poll(() => questions).toEqual([question]);
+  await expect(openButton).toBeEnabled();
+  // The replay is still playing and locking the tools, on the scene that was there, with
+  // no error message...
+  await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible();
+  await expect(addTool).toHaveAttribute('aria-disabled', 'true');
+  await expect(banner).toContainText('Fichier de test');
+  await expect(strip.getByRole('option')).toHaveCount(61);
+  await expect(page.getByRole('alert', { includeHidden: true })).toHaveCount(0);
+  // ...and it goes on: more steps show up, each one once and in order from the first.
+  // A step lasts one second at half speed; the wait leaves room for a busy machine.
+  const shownAtAnswer = (await shownSteps(page)).length;
+  await expect
+    .poll(async () => (await shownSteps(page)).length, { timeout: 15_000 })
+    .toBeGreaterThan(shownAtAnswer);
+  const shown = await shownSteps(page);
+  expect(shown).toEqual(shown.map((_, index) => index + 1));
+  // Stopping it shows the whole scene again and frees the tools.
+  await page.getByRole('button', { name: 'Aller à la fin' }).click();
+  await expectFooter(page, 'Étape 61 / 61 · 61 voxels');
+  await expect(addTool).not.toHaveAttribute('aria-disabled');
+  const full = await shot(page, canvas, away);
+
+  // Same while parked on an earlier step, where editing is locked.
+  const parkedStatus = 'Étape 2 / 61 · 2 voxels · Relecture, édition bloquée';
+  await page.getByRole('option', { name: /^Étape 2,/ }).click();
+  await page.mouse.move(away.x, away.y);
+  await expectFooter(page, parkedStatus);
+  await expectShows(canvas, full, false);
+  const parked = await canvas.screenshot();
+  await openProjectBytes(page, other, 'autre.voxstudio');
+  await expect.poll(() => questions).toEqual([question, question]);
+  await expect(openButton).toBeEnabled();
+  await page.mouse.move(away.x, away.y);
+  await expectFooter(page, parkedStatus);
+  await expect(strip.getByRole('option', { name: /^Étape 2,/ })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expectShows(canvas, parked);
+  await expect(page.getByRole('alert', { includeHidden: true })).toHaveCount(0);
+  await expect(banner).toContainText('Fichier de test');
+  await expect(banner).toContainText('Modifications non enregistrées');
+  await page.screenshot({ path: `${EVIDENCE}/replacement-declined.png` });
+
+  // The lock still holds: the tools are disabled and a click lays nothing.
+  await expect(addTool).toHaveAttribute('aria-disabled', 'true');
+  await clickAndLeave(page, center, away);
+  await expect(
+    message(page, 'status', 'Revenez à la dernière étape pour modifier la scène.'),
+  ).toHaveCount(1);
+  await expectShows(canvas, parked);
+
+  // Back on the last step, the file saved is the scene as it was before the two answers:
+  // the sixty voxels of the file opened first, and the one laid on step 61.
+  await page.getByRole('button', { name: 'Aller à la fin' }).click();
+  await expectFooter(page, 'Étape 61 / 61 · 61 voxels');
+  const { project } = await saveAndRead(page);
+  expect(project.name).toBe('Fichier de test');
+  expect(project.stepCount).toBe(61);
+  expect(sortedVoxels(project.voxels.filter((voxel) => voxel.step <= 60))).toEqual(
+    sortedVoxels(SIXTY_STEPS),
+  );
+  expect(project.voxels.filter((voxel) => voxel.step === 61)).toHaveLength(1);
 });
 
 test('F2.edge a scene with 300 steps keeps the timeline usable and the page free of scrollbars', async ({

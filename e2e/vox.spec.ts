@@ -203,6 +203,11 @@ test('a truncated .vox file is refused with a message and the scene stays intact
 test('a file without the .vox header is refused the same way', async ({ page }) => {
   const canvas = await openEditor(page);
   const built = await buildTwoSteps(page, canvas);
+  let asked = false;
+  page.on('dialog', (dialog) => {
+    asked = true;
+    void dialog.accept();
+  });
 
   await importVoxFile(page, 'maison.vox', Buffer.from('{"version":1,"size":{"x":32}}'));
 
@@ -212,6 +217,7 @@ test('a file without the .vox header is refused the same way', async ({ page }) 
       .filter({ hasText: 'Import impossible : « maison.vox »' }),
   ).toHaveCount(1);
   await expectCanvas(canvas, built, true);
+  expect(asked).toBe(false);
 });
 
 test('declining the confirmation keeps the scene that is not saved in a file', async ({

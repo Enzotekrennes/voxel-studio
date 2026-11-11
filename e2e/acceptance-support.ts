@@ -1,8 +1,9 @@
 /**
  * Helpers shared by the acceptance tests of F1, F2, F3 and F5: building `.voxstudio`
- * files by hand, opening and saving files through the interface, reading what a saved
- * file holds, and decoding a downloaded binary glTF file independently of the
- * application code. Not a test file.
+ * files by hand, opening and saving files through the interface, answering the
+ * confirmation asked before a file replaces an unsaved scene, reading what a saved file
+ * holds, and decoding a downloaded binary glTF file independently of the application
+ * code. Not a test file.
  */
 import { readFile } from 'node:fs/promises';
 
@@ -141,6 +142,10 @@ export function sortedVoxels(voxels: readonly FileVoxel[]): FileVoxel[] {
  *
  * @param page - Page of the test.
  * @param file - Name and content of the file, or the path of a file on disk.
+ * @remarks Returns once the file is chosen, before the application has read it. When the
+ *   scene has changes not saved in a file, the application asks for a confirmation before
+ *   a valid file replaces it: call {@link answerConfirmations} beforehand to give the
+ *   answer, otherwise the box is dismissed and the scene stays.
  */
 export async function openFile(
   page: Page,
@@ -157,6 +162,8 @@ export async function openFile(
  * @param page - Page of the test.
  * @param content - Bytes of the file.
  * @param name - File name; `fichier.voxstudio` by default.
+ * @remarks As with {@link openFile}, a scene with unsaved changes is only replaced once
+ *   the confirmation is accepted.
  */
 export async function openProjectBytes(
   page: Page,
@@ -164,6 +171,32 @@ export async function openProjectBytes(
   name = 'fichier.voxstudio',
 ): Promise<void> {
   await openFile(page, { name, mimeType: 'application/json', buffer: content });
+}
+
+/**
+ * Answers every confirmation box the page shows from now on, and keeps their questions.
+ *
+ * The editor asks for a confirmation before a file replaces a scene whose changes are not
+ * saved in a file. Playwright dismisses a box that no test listens to, which declines the
+ * replacement without a word in the test: a test that opens a file over an edited scene
+ * calls this first, to say which answer it gives and to check what was asked.
+ *
+ * @param page - Page of the test.
+ * @param answer - `accept` to answer yes to every box, `dismiss` to answer no.
+ * @returns The questions asked since the call, oldest first. The array fills up as the
+ *   boxes are shown: read it after the action that may ask, through `expect.poll` when
+ *   nothing else tells that the box was shown.
+ */
+export function answerConfirmations(
+  page: Page,
+  answer: 'accept' | 'dismiss',
+): readonly string[] {
+  const questions: string[] = [];
+  page.on('dialog', (dialog) => {
+    questions.push(dialog.message());
+    void (answer === 'accept' ? dialog.accept() : dialog.dismiss());
+  });
+  return questions;
 }
 
 /**

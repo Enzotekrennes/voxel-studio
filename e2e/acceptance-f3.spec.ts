@@ -9,6 +9,7 @@
 import { devices, expect, test, type Browser, type Page } from '@playwright/test';
 
 import {
+  answerConfirmations,
   decodeProject,
   editActiveColorHex,
   expectFooter,
@@ -399,12 +400,15 @@ test('F3.3c a refused file leaves undo, the autosave and the unsaved-changes fla
     .poll(async () => (await readAutosave(page))?.project.voxels.length)
     .toBe(2);
 
+  const questions = answerConfirmations(page, 'accept');
   await openFile(page, {
     name: 'casse.voxstudio',
     mimeType: 'application/json',
     buffer: Buffer.from('{"version":1,'),
   });
   await expect(message(page, 'alert', 'Ouverture impossible')).toHaveCount(1);
+  // The scene has unsaved changes, yet a refused file never asks whether to replace it.
+  expect(questions).toEqual([]);
   await expect(page.getByRole('banner')).toContainText('Modifications non enregistrées');
   await page.keyboard.press('Control+z');
   await expectFooter(page, '· 1 voxel');

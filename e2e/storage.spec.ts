@@ -157,6 +157,11 @@ test('a corrupted file is refused with a message and the scene stays intact', as
 }) => {
   const canvas = await openEditor(page);
   const built = await buildTwoSteps(page, canvas);
+  let asked = false;
+  page.on('dialog', (dialog) => {
+    asked = true;
+    void dialog.accept();
+  });
 
   const choosing = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: 'Ouvrir' }).click();
@@ -176,6 +181,8 @@ test('a corrupted file is refused with a message and the scene stays intact', as
   await expect(message).toContainText("La scène en cours n'a pas été modifiée.");
   await expectCanvas(canvas, built, true);
   await expect(page.getByRole('contentinfo')).toContainText('Étape 2 / 2 · 2 voxels');
+  // The scene has unsaved changes, yet a refused file never asks whether to replace it.
+  expect(asked).toBe(false);
 
   // Undo still works on the scene that was kept.
   await page.keyboard.press('Control+z');
@@ -185,6 +192,11 @@ test('a corrupted file is refused with a message and the scene stays intact', as
 test('a file of another format is refused the same way', async ({ page }) => {
   const canvas = await openEditor(page);
   const built = await buildTwoSteps(page, canvas);
+  let asked = false;
+  page.on('dialog', (dialog) => {
+    asked = true;
+    void dialog.accept();
+  });
 
   const choosing = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: 'Ouvrir' }).click();
@@ -202,6 +214,7 @@ test('a file of another format is refused the same way', async ({ page }) => {
       .filter({ hasText: 'Ouverture impossible : « modele.vox »' }),
   ).toHaveCount(1);
   await expectCanvas(canvas, built, true);
+  expect(asked).toBe(false);
 });
 
 test('"Nouveau" warns before replacing a scene that is not saved in a file', async ({
