@@ -1,9 +1,11 @@
 /**
  * End-to-end tests of the F3 scenarios on the production build, plus the storage part
- * of F10 and the `.glb` download: the scene comes back after a page reload, a saved
- * `.voxstudio` file opens identically in a blank browser profile, a corrupted file is
- * refused without touching the scene, the editor runs without IndexedDB, and "Exporter"
- * downloads a binary glTF file. Scenes are compared through canvas screenshots.
+ * of F10 and the `.glb` download: the scene comes back after a page reload (also when
+ * the browser drops the write started while the page was left, and when it refuses
+ * `localStorage`), a saved `.voxstudio` file opens identically in a blank browser
+ * profile, a corrupted file is refused without touching the scene, the editor runs
+ * without IndexedDB, and "Exporter" downloads a binary glTF file. Scenes are compared
+ * through canvas screenshots.
  */
 import { readFile } from 'node:fs/promises';
 
@@ -101,6 +103,79 @@ test('reloading the page restores the scene with its voxels and its steps', asyn
   await expect(strip.getByRole('option', { name: 'Étape 1, 1 voxel' })).toBeVisible();
   await expect(page.getByRole('contentinfo')).toContainText('Étape 2 / 2 · 2 voxels');
   await expect(page.getByRole('banner')).toContainText('Modifications non enregistrées');
+});
+
+test('a change made right before a reload is kept when the browser drops its write', async ({
+  page,
+}) => {
+  // Regression: a browser does not finish every IndexedDB write of a page that goes away
+  // (Chromium aborts the one that still waits for its quota check), and the change was
+  // lost. Here every write is aborted from the moment the test says so, in the page that
+  // is about to be left only: whatever the timing, IndexedDB never gets the edits.
+  await page.addInitScript(() => {
+    const commit: unknown = Reflect.get(IDBTransaction.prototype, 'commit');
+    IDBTransaction.prototype.commit = function dropOrCommit(this: IDBTransaction) {
+      if (Reflect.get(window, 'dropsWrites') === true) this.abort();
+      else if (typeof commit === 'function') Reflect.apply(commit, this, []);
+    };
+  });
+  const canvas = await openEditor(page);
+  const { center, away } = await viewportPoints(canvas);
+  // The empty first scene is saved: a reload that restored it would show no voxel.
+  await expect.poll(() => autosavedScene(page)).toEqual({ stepCount: 1, voxelCount: 0 });
+  await page.evaluate(() => {
+    Object.assign(window, { dropsWrites: true });
+  });
+
+  await clickAndLeave(page, center, away);
+  await clickAndLeave(page, center, away);
+  await page.reload();
+
+  await expect(page.getByRole('contentinfo')).toContainText('Étape 1 / 1 · 2 voxels');
+  await expect(page.getByRole('banner')).toContainText('Modifications non enregistrées');
+  // The page that restored the scene gives it to IndexedDB, then drops its copy.
+  await expect.poll(() => autosavedScene(page)).toEqual({ stepCount: 1, voxelCount: 2 });
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('voxel-studio:exit-copy')))
+    .toBeNull();
+  await expect(page.getByRole('alert', { includeHidden: true })).toHaveCount(0);
+});
+
+test('the scene comes back after a reload when the browser refuses localStorage', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', {
+      get: () => {
+        throw new DOMException('The operation is insecure.', 'SecurityError');
+      },
+    });
+  });
+  const canvas = await openEditor(page);
+  const refused = await page.evaluate(() => {
+    try {
+      return typeof localStorage === 'undefined';
+    } catch {
+      return true;
+    }
+  });
+  expect(refused, 'localStorage is refused in this page').toBe(true);
+  const built = await buildTwoSteps(page, canvas);
+  await expect.poll(() => autosavedScene(page)).toEqual({ stepCount: 2, voxelCount: 2 });
+
+  const restoredCanvas = await openEditor(page);
+  const { away } = await viewportPoints(restoredCanvas);
+  await page.mouse.move(away.x, away.y);
+
+  await expectCanvas(restoredCanvas, built, true);
+  await expect(page.getByRole('contentinfo')).toContainText('Étape 2 / 2 · 2 voxels');
+  // The copy made when the page is left is a safety net: doing without it is silent.
+  await expect(page.getByRole('alert', { includeHidden: true })).toHaveCount(0);
+  await expect(
+    page
+      .getByRole('status', { includeHidden: true })
+      .filter({ hasText: 'sauvegarde automatique' }),
+  ).toHaveCount(0);
 });
 
 test('a saved .voxstudio file opens identically in a blank browser profile', async ({
