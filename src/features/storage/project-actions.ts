@@ -17,6 +17,7 @@ import {
   serializeProject,
   type ProjectFileErrorCode,
 } from './project-file';
+import { confirmReplacingScene } from './replace-confirmation';
 import { markSavedToFile } from './save-status';
 
 /** Media type given to the downloaded project file: its content is JSON. */
@@ -65,12 +66,14 @@ function reportRefusedFile(fileName: string, code: ProjectFileErrorCode): void {
  * Lets the user choose a `.voxstudio` file and opens its scene in place of the scene
  * being edited. Ready to be passed to `EditorShell` as the `open` file action.
  *
- * @returns A promise settled once the scene is open, the file refused or the picker
- *   closed without a choice.
+ * @returns A promise settled once the scene is open, the file refused, the replacement
+ *   declined or the picker closed without a choice.
  * @throws Error (rejected promise) when the browser cannot read the chosen file; the
  *   shell reports it as an unexpected error.
  * @remarks The file is validated entirely before the scene being edited is replaced: on
- *   any error, a message says why and the current scene is left untouched. On success,
+ *   any error, a message says why and the current scene is left untouched. When the
+ *   current scene has changes not saved in a file, the user is asked to confirm its
+ *   replacement and declining leaves it untouched, without a message. On success,
  *   replaces the session of the editing store (undo history included) and shows a
  *   message. Files bigger than `MAX_PROJECT_FILE_BYTES` are refused without being read.
  */
@@ -87,6 +90,7 @@ export const openProject: FileActionHandler = async () => {
     reportRefusedFile(file.name, result.error.code);
     return;
   }
+  if (!confirmReplacingScene(file.name)) return;
   editingStore.getState().openScene(result.scene);
   toast.success(`« ${file.name} » ouvert.`);
 };

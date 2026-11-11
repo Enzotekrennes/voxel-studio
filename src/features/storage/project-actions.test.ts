@@ -1,7 +1,8 @@
 /**
- * Unit tests of the "Ouvrir" and "Enregistrer" file actions, with the file picker and
- * the download replaced by stubs: a valid file replaces the scene, an invalid one leaves
- * it intact with an error message, and saving downloads a file that reads back.
+ * Unit tests of the "Ouvrir" and "Enregistrer" file actions, with the file picker, the
+ * download and the confirmation box replaced by stubs: a valid file replaces the scene
+ * (after a confirmation when it has unsaved changes), an invalid one leaves it intact
+ * with an error message, and saving downloads a file that reads back.
  */
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
@@ -42,6 +43,11 @@ function chooseFile(content: string, name = 'maison.voxstudio'): void {
   vi.mocked(pickFile).mockResolvedValue(new File([content], name));
 }
 
+/** Makes the confirmation box answer, and returns the stub to check the question. */
+function answerConfirmation(accepted: boolean) {
+  return vi.spyOn(window, 'confirm').mockReturnValue(accepted);
+}
+
 beforeEach(() => {
   editingStore.getState().closeScene();
   vi.spyOn(toast, 'error');
@@ -58,6 +64,7 @@ afterEach(() => {
 
 test('opening a valid file replaces the scene, with nothing left to save', async () => {
   const current = openEditedScene();
+  const confirm = answerConfirmation(true);
   const saved = createScene({ x: 4, y: 5, z: 6 }, 'Maison');
   saved.grid.setVoxel(3, 4, 5, 9, 1);
   chooseFile(serializeProject(saved));
@@ -73,6 +80,35 @@ test('opening a valid file replaces the scene, with nothing left to save', async
   expect(saveStatusStore.getState().unsavedChanges).toBe(false);
   expect(toast.success).toHaveBeenCalledWith('« maison.voxstudio » ouvert.');
   expect(toast.error).not.toHaveBeenCalled();
+  expect(confirm).toHaveBeenCalledWith(
+    "La scène actuelle n'est pas enregistrée dans un fichier. La remplacer par « maison.voxstudio » ?",
+  );
+});
+
+test('declining the confirmation keeps a scene that has unsaved changes', async () => {
+  const current = openEditedScene();
+  answerConfirmation(false);
+  chooseFile(serializeProject(createScene({ x: 4, y: 5, z: 6 }, 'Maison')));
+
+  await openProject({ scene: current, engine: null });
+
+  expect(openScene()).toBe(current);
+  expect(editingStore.getState().canUndo).toBe(true);
+  expect(saveStatusStore.getState().unsavedChanges).toBe(true);
+  expect(toast.success).not.toHaveBeenCalled();
+  expect(toast.error).not.toHaveBeenCalled();
+});
+
+test('a scene without unsaved change is replaced without a question', async () => {
+  const current = createScene({ x: 8, y: 8, z: 8 }, 'En cours');
+  editingStore.getState().openScene(current);
+  const confirm = answerConfirmation(false);
+  chooseFile(serializeProject(createScene({ x: 4, y: 5, z: 6 }, 'Maison')));
+
+  await openProject({ scene: current, engine: null });
+
+  expect(confirm).not.toHaveBeenCalled();
+  expect(openScene().name).toBe('Maison');
 });
 
 test.each([
@@ -87,6 +123,7 @@ test.each([
   'opening %s shows an error and leaves the scene intact',
   async (_case, content, reason) => {
     const current = openEditedScene();
+    const confirm = answerConfirmation(true);
     chooseFile(content, 'cassé.voxstudio');
 
     await openProject({ scene: current, engine: null });
@@ -103,6 +140,8 @@ test.each([
     expect(message).toContain(reason);
     expect(message).toContain("La scène en cours n'a pas été modifiée.");
     expect(toast.success).not.toHaveBeenCalled();
+    // A refused file never asks whether it may replace the scene.
+    expect(confirm).not.toHaveBeenCalled();
   },
 );
 

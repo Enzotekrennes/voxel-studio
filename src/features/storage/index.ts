@@ -2,7 +2,8 @@
  * Public API of the storage feature: the `.voxstudio` project file (format, reading,
  * writing), the "Ouvrir" and "Enregistrer" file actions, the automatic save in the
  * browser with its restoration at start, the "unsaved changes" status, and the helpers
- * every file action shares (file picker, download, file name). Other features import
+ * every file action shares (file picker, download, file name, confirmation before a
+ * file replaces an unsaved scene). Other features import
  * from here only.
  */
 export {
@@ -26,6 +27,7 @@ export {
   type ProjectFileErrorCode,
   type ProjectReadResult,
 } from './project-file';
+export { confirmReplacingScene } from './replace-confirmation';
 export {
   markSavedToFile,
   markUnsavedChanges,
