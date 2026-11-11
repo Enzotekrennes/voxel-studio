@@ -1,0 +1,25 @@
+<!--
+  Application icon of Voxel Studio, drawn for the project: a cube of 2 x 2 x 2 voxels in
+  isometric view, amber on anthracite. Listed in the web manifest (see vite.config.ts) and
+  source of the PNG icons next to it (see scripts/generate-app-icons.mjs).
+
+  Colors are copied from src/styles/tokens.css: background and seams between voxels in
+  color-surface; faces in color-accent-hover (top, lit), color-accent (left) and
+  color-accent-active (right, shaded).
+
+  The cube stays inside the central 80 % of the square (its corners are 168 units from
+  the center, the limit is 204), the area operating systems keep when they mask an icon.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#1b1b1f" />
+  <path fill="#f6bc66" d="M256 88 401.5 172 256 256 110.5 172z" />
+  <path fill="#f2a945" d="M110.5 172 256 256v168l-145.5-84z" />
+  <path fill="#db9433" d="M401.5 172 256 256v168l145.5-84z" />
+  <path
+    fill="none"
+    stroke="#1b1b1f"
+    stroke-width="8"
+    stroke-linecap="square"
+    d="M256 256 110.5 172M256 256l145.5-84M256 256v168M328.75 130l-145.5 84M183.25 130l145.5 84M183.25 214v168M110.5 256l145.5 84M328.75 214v168M401.5 256 256 340"
+  />
+</svg>

@@ -1,0 +1,89 @@
+# Publishes the editor on GitHub Pages: checks the code (lint, types, unit tests), builds
+# the static site for the address of a project site, "/<repository>/", then deploys it.
+#
+# Started by hand only (Actions tab, "Run workflow"): a push never deploys anything.
+# Before the first run, set Settings > Pages > Source to "GitHub Actions" in the
+# repository.
+name: Deploy to GitHub Pages
+
+on:
+  workflow_dispatch:
+
+# Reading the code is enough to check and build it; only the deploy job gets more.
+permissions:
+  contents: read
+
+# One deployment at a time, and a deployment in progress is never cancelled halfway.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Check and build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+        with:
+          # No git command runs after the checkout: do not keep the token around.
+          persist-credentials: false
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          # Major version the lockfile is maintained with.
+          version: 12
+
+      - name: Install Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Check types
+        run: pnpm typecheck
+
+      - name: Run unit tests
+        run: pnpm test
+
+      - name: Build the site
+        run: pnpm build
+        env:
+          # A project site is served under the name of its repository. The build
+          # validates the value and stops if it is not a plain path. With a custom
+          # domain, the site is served at the root instead: set "/" here.
+          BASE_PATH: /${{ github.event.repository.name }}/
+
+      # Documentation site, to add later: build it here with its own base path,
+      # "/<repository>/docs/", and copy its output to dist/docs/ before the upload.
+      # The service worker of the editor caches the files of the editor build only and
+      # leaves every other address to the network, so the documentation needs no
+      # change there.
+
+      - name: Upload the site
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+  deploy:
+    name: Deploy
+    needs: build
+    runs-on: ubuntu-latest
+    # What a Pages deployment needs, and nothing else: publishing the site, and
+    # proving to GitHub that the deployment comes from this workflow.
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

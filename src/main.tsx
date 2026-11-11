@@ -1,11 +1,13 @@
 /**
  * Browser entry point: mounts the React application into the `#root` element of
- * `index.html`. Holds no application logic; everything visible starts in `App`.
+ * `index.html` and, in production builds, starts the offline support (service worker).
+ * Holds no application logic; everything visible starts in `App`.
  */
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { App } from './App';
+import { startOfflineSupport } from './features/offline';
 
 const rootElement = document.getElementById('root');
 
@@ -18,3 +20,9 @@ createRoot(rootElement).render(
     <App />
   </StrictMode>,
 );
+
+// Production builds only: the development server serves modules that change at every
+// edit, which a service worker must not cache.
+if (import.meta.env.PROD) {
+  void startOfflineSupport({ basePath: import.meta.env.BASE_URL });
+}

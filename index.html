@@ -1,7 +1,8 @@
 <!doctype html>
 <!--
-  Single HTML entry point of the editor. Vite injects the bundled script and styles;
-  the React tree mounts into #root (see src/main.tsx).
+  Single HTML entry point of the editor. Vite injects the bundled script and styles, and
+  prefixes the URLs below with the base path of the build; the build also adds the link
+  to the web manifest. The React tree mounts into #root (see src/main.tsx).
 -->
 <html lang="fr">
   <head>
@@ -11,6 +12,7 @@
       name="description"
       content="Éditeur de voxels dans le navigateur qui conserve l'ordre de construction des maquettes."
     />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Voxel Studio</title>
   </head>
   <body>
