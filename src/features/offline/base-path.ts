@@ -60,6 +60,8 @@ function basePathProblem(value: string): string | null {
  *   site whose assets cannot be found.
  */
 export function resolveBasePath(value: string | undefined): string {
+  // Empty counts as not set, on purpose: a variable declared without a value in a shell,
+  // a `.env` file or the settings of a deployment service arrives as an empty string.
   if (value === undefined || value === '') return DEFAULT_BASE_PATH;
   const problem = basePathProblem(value);
   if (problem === null) return value;
