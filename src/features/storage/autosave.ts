@@ -386,8 +386,9 @@ function startAutosave(
  * @param options - See {@link SceneStorageOptions}; none needed in the application.
  * @returns A promise resolved once the restoration is over, with a function that stops
  *   the automatic save. Never rejects: without usable storage (IndexedDB absent or
- *   refused, as in strict private browsing) the application runs unsaved, a message
- *   says so once, and the returned function does nothing.
+ *   refused, as in strict private browsing, be it by an exception thrown when
+ *   `indexedDB` is merely read) the application runs unsaved, a message says so once,
+ *   and the returned function does nothing.
  * @remarks Reads and writes IndexedDB and, when the page is hidden or left, the exit
  *   copy in `localStorage` (not used at all without IndexedDB; silently skipped when it
  *   is absent, refused or full). May replace the session of the editing store, listens
@@ -398,15 +399,17 @@ function startAutosave(
 export async function startSceneStorage(
   options: SceneStorageOptions = {},
 ): Promise<() => void> {
-  // "in": an explicit `undefined` means "no IndexedDB", not "use the default".
-  const factory =
-    'indexedDb' in options
-      ? options.indexedDb
-      : typeof indexedDB === 'undefined'
-        ? undefined
-        : indexedDB;
   let database: SceneDatabase;
   try {
+    // Read here, where a failure is caught: a browser that denies storage may throw a
+    // `SecurityError` as soon as `indexedDB` is read, before anything is opened.
+    // "in": an explicit `undefined` means "no IndexedDB", not "use the default".
+    const factory =
+      'indexedDb' in options
+        ? options.indexedDb
+        : typeof indexedDB === 'undefined'
+          ? undefined
+          : indexedDB;
     database = await openSceneDatabase(factory);
   } catch (error) {
     console.warn('Automatic save disabled: the browser storage is unavailable.', error);

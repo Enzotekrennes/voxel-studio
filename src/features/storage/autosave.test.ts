@@ -798,6 +798,27 @@ describe('without storage', () => {
     await expectEditorWorksUnsaved();
   });
 
+  test('runs when merely reading the IndexedDB of the browser throws', async () => {
+    // Regression test of B-F10-1: the entry point used to be read before anything was
+    // caught, so the start rejected and the editor never showed.
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+    Object.defineProperty(globalThis, 'indexedDB', {
+      configurable: true,
+      get: () => {
+        throw new DOMException('The operation is insecure.', 'SecurityError');
+      },
+    });
+    try {
+      // No `indexedDb` option: the storage reads the entry point of the browser.
+      stopStorage = await startSceneStorage();
+    } finally {
+      if (original === undefined) Reflect.deleteProperty(globalThis, 'indexedDB');
+      else Object.defineProperty(globalThis, 'indexedDB', original);
+    }
+
+    await expectEditorWorksUnsaved();
+  });
+
   test('runs when the browser refuses to open the database', async () => {
     const refusing = new IDBFactory();
     vi.spyOn(refusing, 'open').mockImplementation(() => {

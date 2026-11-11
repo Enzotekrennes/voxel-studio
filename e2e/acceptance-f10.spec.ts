@@ -615,15 +615,6 @@ test.describe('storage unavailable (F10.7)', () => {
         page,
         context,
       }) => {
-        // Known bug B-F10-1 (minor): when merely reading `window.indexedDB` throws, the
-        // start of the automatic save rejects, the application never leaves its waiting
-        // state and the page stays blank. No current browser is known to do this (a
-        // sandboxed frame throws on `open`, tested below), so the case is kept as an
-        // expected failure: remove this line once the start-up survives any exception.
-        test.fail(
-          refusal === 'reading IndexedDB throws',
-          'a SecurityError thrown by the indexedDB getter leaves a blank page',
-        );
         const traffic = recordTraffic(context);
         await page.addInitScript(install);
         await page.goto(site.url);
