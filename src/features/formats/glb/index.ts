@@ -3,7 +3,7 @@
  * generation of the file, and the constants of the file format. Other features import
  * from here only.
  */
-export { DEFAULT_GLB_FILE_NAME, downloadGlb, exportGlb } from './export-glb-action';
+export { GLB_FILE_EXTENSION, exportGlb } from './export-glb-action';
 export {
   GLB_FORMAT_VERSION,
   GLB_GENERATOR,

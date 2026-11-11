@@ -1,6 +1,6 @@
 /**
  * Unit tests of the voxel grid: size limits, reading and writing voxels, bounds,
- * counting, iteration and tracking of modified chunks.
+ * counting (in total and per build step), iteration and tracking of modified chunks.
  */
 import { describe, expect, test } from 'vitest';
 
@@ -347,5 +347,44 @@ describe('modified chunks', () => {
 
     expect(grid.listDirtyChunks()).toEqual([{ cx: 0, cy: 0, cz: 0 }]);
     expect(grid.getChunk(1, 0, 0)).toBeUndefined();
+  });
+});
+
+describe('voxel count per build step', () => {
+  test('follows voxels that are added, repainted, moved to another step and removed', () => {
+    const grid = new VoxelGrid({ x: 64, y: 64, z: 64 });
+    grid.setVoxel(0, 0, 0, 5, 1);
+    grid.setVoxel(40, 40, 40, 5, 1);
+    grid.setVoxel(1, 0, 0, 6, 3);
+    expect([1, 2, 3].map((step) => grid.countVoxelsOfStep(step))).toEqual([2, 0, 1]);
+
+    // A repaint keeps the step: the counts do not move.
+    grid.setVoxel(0, 0, 0, 9, 1);
+    expect([1, 2, 3].map((step) => grid.countVoxelsOfStep(step))).toEqual([2, 0, 1]);
+
+    grid.setVoxel(40, 40, 40, 5, 2);
+    expect([1, 2, 3].map((step) => grid.countVoxelsOfStep(step))).toEqual([1, 1, 1]);
+
+    grid.setVoxel(1, 0, 0, 0, 0);
+    expect([1, 2, 3].map((step) => grid.countVoxelsOfStep(step))).toEqual([1, 1, 0]);
+    expect(grid.voxelCount).toBe(2);
+  });
+
+  test('writing the content a cell already holds counts nothing twice', () => {
+    const grid = new VoxelGrid({ x: 8, y: 8, z: 8 });
+    grid.setVoxel(2, 2, 2, 5, 4);
+    grid.setVoxel(2, 2, 2, 5, 4);
+
+    expect(grid.countVoxelsOfStep(4)).toBe(1);
+  });
+
+  test('is 0 for a step that no voxel can carry', () => {
+    const grid = new VoxelGrid({ x: 8, y: 8, z: 8 });
+    grid.setVoxel(2, 2, 2, 5, 1);
+
+    expect(grid.countVoxelsOfStep(0)).toBe(0);
+    expect(grid.countVoxelsOfStep(-1)).toBe(0);
+    expect(grid.countVoxelsOfStep(1.5)).toBe(0);
+    expect(grid.countVoxelsOfStep(70_000)).toBe(0);
   });
 });

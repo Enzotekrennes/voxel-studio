@@ -34,6 +34,7 @@ import {
   CAMERA_START_AZIMUTH_DEGREES,
   CAMERA_START_DISTANCE_FACTOR,
   CAMERA_START_ELEVATION_DEGREES,
+  CAMERA_TARGET_HEIGHT_FACTOR,
   MAX_PIXEL_RATIO,
   TABLE_SIZE_FACTOR,
   TONE_MAPPING_EXPOSURE,
@@ -56,12 +57,6 @@ import {
   createVoxelMaterial,
   type VoxelMaterial,
 } from './voxel-material';
-
-/**
- * Height of the orbit target, as a fraction of the scene height: models stand on the
- * table and rarely fill the grid, so the camera aims at the lower part of the volume.
- */
-const CAMERA_TARGET_HEIGHT_FACTOR = 0.25;
 
 /**
  * Draws a scene in a canvas and lets the user orbit around it.

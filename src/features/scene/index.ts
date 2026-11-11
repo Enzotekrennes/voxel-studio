@@ -1,7 +1,8 @@
 /**
- * Public API of the scene model: voxel grid in chunks, palette, scene state, editing
- * commands and undo/redo history. Other features import from here only.
+ * Public API of the scene model: voxel grid in chunks, palette, color conversion, scene
+ * state, editing commands and undo/redo history. Other features import from here only.
  */
+export { SRGB_TO_LINEAR } from './color-space';
 export { SceneError, type SceneErrorCode } from './errors';
 export {
   CHUNK_SIZE,
@@ -32,8 +33,10 @@ export {
 } from './scene';
 export {
   CommandHistory,
+  MAX_HISTORY_CHANGES,
   MAX_HISTORY_DEPTH,
   applyCommand,
+  commandFromChanges,
   createCommand,
   revertCommand,
   type Command,

@@ -147,6 +147,11 @@ export class VoxelGrid {
 
   private readonly chunks: (StoredChunk | undefined)[];
   private filledCount = 0;
+  /**
+   * Number of voxels of each build step, indexed by step. Kept up to date by `setVoxel`
+   * so that counting the voxels of a step never scans the grid.
+   */
+  private readonly stepCounts = new Uint32Array(MAX_STEP + 1);
 
   /**
    * Creates an empty grid. No chunk is allocated until a voxel is written.
@@ -169,6 +174,18 @@ export class VoxelGrid {
   /** Number of filled voxels in the grid. */
   get voxelCount(): number {
     return this.filledCount;
+  }
+
+  /**
+   * Counts the voxels that belong to a build step.
+   *
+   * @param step - Build step, 1 to 65535.
+   * @returns The number of voxels carrying that step; 0 for any other value. The count
+   *   is maintained on each write, so reading it costs nothing whatever the scene size.
+   */
+  countVoxelsOfStep(step: number): number {
+    if (!Number.isInteger(step) || step < FIRST_STEP) return 0;
+    return this.stepCounts[step] ?? 0;
   }
 
   /**
@@ -279,12 +296,15 @@ export class VoxelGrid {
 
     const local = voxelLocalIndex(x, y, z);
     const previousColor = chunk.colors[local] ?? EMPTY_COLOR;
-    if (previousColor === color && chunk.steps[local] === step) return;
+    const previousStep = chunk.steps[local] ?? 0;
+    if (previousColor === color && previousStep === step) return;
 
     chunk.colors[local] = color;
     chunk.steps[local] = step;
     if (previousColor === EMPTY_COLOR) this.filledCount += 1;
+    else this.stepCounts[previousStep] = (this.stepCounts[previousStep] ?? 0) - 1;
     if (color === EMPTY_COLOR) this.filledCount -= 1;
+    else this.stepCounts[step] = (this.stepCounts[step] ?? 0) + 1;
 
     chunk.dirty = true;
     this.flagTouchingChunks(cx, cy, cz, x & CHUNK_MASK, y & CHUNK_MASK, z & CHUNK_MASK);

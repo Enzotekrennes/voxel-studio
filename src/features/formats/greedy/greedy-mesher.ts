@@ -6,7 +6,7 @@
  * chunk by chunk, so rectangles cross chunk borders. The editing view uses another
  * mesher (one square per face, per chunk); see the viewport feature.
  */
-import { EMPTY_COLOR, type Palette, type VoxelGrid } from '../../scene';
+import { EMPTY_COLOR, SRGB_TO_LINEAR, type Palette, type VoxelGrid } from '../../scene';
 
 /** Vertex data of the voxels of one build step. */
 export interface StepMeshData {
@@ -26,14 +26,6 @@ export interface StepMeshData {
   /** Number of rectangles produced (4 vertices and 2 triangles each). */
   readonly quadCount: number;
 }
-
-const CHANNEL_MAX = 255;
-
-/** Linear value of each 8-bit sRGB channel value; vertex colors are expected linear. */
-const SRGB_TO_LINEAR = Float32Array.from({ length: CHANNEL_MAX + 1 }, (_, value) => {
-  const encoded = value / CHANNEL_MAX;
-  return encoded <= 0.04045 ? encoded / 12.92 : ((encoded + 0.055) / 1.055) ** 2.4;
-});
 
 /**
  * Number of color indexes a mask key reserves: a visible face is identified by

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { clearToasts, toast } from '../../../components/ui';
 import { createScene } from '../../scene';
 
-import { DEFAULT_GLB_FILE_NAME, downloadGlb, exportGlb } from './export-glb-action';
+import { exportGlb } from './export-glb-action';
 import { createThreeStepsScene, parseGlb } from './test-support';
 
 /** What the browser was asked to download. */
@@ -48,35 +48,18 @@ afterEach(() => {
   clearToasts();
 });
 
-describe('downloadGlb', () => {
-  test('downloads the data under the given name, then frees the object URL', () => {
-    const data = new Uint8Array([1, 2, 3]).buffer;
-
-    downloadGlb(data, 'maison.glb');
-
-    expect(downloads).toHaveLength(1);
-    expect(downloads[0]?.fileName).toBe('maison.glb');
-    expect(downloads[0]?.blob.type).toBe('model/gltf-binary');
-    expect(downloads[0]?.blob.size).toBe(3);
-    expect(revokedUrls).toEqual(['blob:test/1']);
-  });
-
-  test('the default name is scene.glb', () => {
-    downloadGlb(new ArrayBuffer(1));
-
-    expect(downloads[0]?.fileName).toBe('scene.glb');
-    expect(DEFAULT_GLB_FILE_NAME).toBe('scene.glb');
-  });
-});
-
 describe('exportGlb', () => {
-  test('downloads scene.glb with one node per step and announces it', async () => {
+  test('downloads a file named after the scene, with one node per step, and announces it', async () => {
     const success = vi.spyOn(toast, 'success');
+    const scene = createThreeStepsScene();
+    scene.name = 'Phare';
 
-    await exportGlb({ scene: createThreeStepsScene(), engine: null });
+    await exportGlb({ scene, engine: null });
 
     expect(downloads).toHaveLength(1);
-    expect(downloads[0]?.fileName).toBe('scene.glb');
+    expect(downloads[0]?.fileName).toBe('Phare.glb');
+    expect(downloads[0]?.blob.type).toBe('model/gltf-binary');
+    expect(revokedUrls).toEqual(['blob:test/1']);
     const data = await downloads[0]?.blob.arrayBuffer();
     if (data === undefined) throw new Error('No downloaded data.');
     expect(parseGlb(data).json.nodes?.map((node) => node.name)).toEqual([
@@ -84,17 +67,26 @@ describe('exportGlb', () => {
       'step_0002',
       'step_0003',
     ]);
-    expect(success).toHaveBeenCalledExactlyOnceWith('scene.glb exporté · 3 étapes');
+    expect(success).toHaveBeenCalledExactlyOnceWith('Phare.glb exporté · 3 étapes');
   });
 
   test('uses the singular for a single step', async () => {
     const success = vi.spyOn(toast, 'success');
-    const scene = createScene({ x: 4, y: 4, z: 4 });
+    const scene = createScene({ x: 4, y: 4, z: 4 }, 'Tour');
     scene.grid.setVoxel(0, 0, 0, 1, 1);
 
     await exportGlb({ scene, engine: null });
 
-    expect(success).toHaveBeenCalledExactlyOnceWith('scene.glb exporté · 1 étape');
+    expect(success).toHaveBeenCalledExactlyOnceWith('Tour.glb exporté · 1 étape');
+  });
+
+  test('characters refused in file names are replaced in the name of the file', async () => {
+    const scene = createScene({ x: 4, y: 4, z: 4 }, 'Phare: essai 1/2');
+    scene.grid.setVoxel(0, 0, 0, 1, 1);
+
+    await exportGlb({ scene, engine: null });
+
+    expect(downloads[0]?.fileName).toBe('Phare- essai 1-2.glb');
   });
 
   test('an empty scene produces no file and says so', async () => {

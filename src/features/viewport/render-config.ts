@@ -29,6 +29,12 @@ export const CAMERA_START_AZIMUTH_DEGREES = 35;
 export const CAMERA_START_ELEVATION_DEGREES = 30;
 
 /**
+ * Height of the orbit target, as a fraction of the scene height: models stand on the
+ * table and rarely fill the grid, so the camera aims at the lower part of the volume.
+ */
+export const CAMERA_TARGET_HEIGHT_FACTOR = 0.25;
+
+/**
  * Largest angle between the camera and the vertical, in degrees. Just under 90 so the
  * camera never goes below the table top.
  */

@@ -1,13 +1,17 @@
 /**
  * Unit tests of the editing commands and of the undo/redo history: differential content
- * of a command, multi-voxel commands, redo stack reset and history depth.
+ * of a command and its storage in typed arrays, multi-voxel commands, redo stack reset,
+ * history depth and bound on the number of voxel changes kept.
  */
 import { describe, expect, test } from 'vitest';
 
 import {
+  Command,
   CommandHistory,
+  MAX_HISTORY_CHANGES,
   MAX_HISTORY_DEPTH,
   applyCommand,
+  commandFromChanges,
   createCommand,
   revertCommand,
   type VoxelEdit,
@@ -284,5 +288,137 @@ describe('history', () => {
     expect(grid.voxelCount).toBe(extra);
     expect(grid.getColor(extra - 1, 0, 0)).toBe(1);
     expect(grid.getColor(extra, 0, 0)).toBe(0);
+  });
+});
+
+/**
+ * Builds a command that fills, or empties again, the first cells of a grid, directly in
+ * typed arrays: large commands are cheap to build this way.
+ *
+ * @param cellCount - Number of cells changed, from linear index 0.
+ * @param fill - `true` to fill empty cells (color 1, step 1), `false` for the reverse.
+ * @returns The command.
+ */
+function bulkCommand(cellCount: number, fill: boolean): Command {
+  const indices = Uint32Array.from({ length: cellCount }, (_, index) => index);
+  const empty = () => [new Uint8Array(cellCount), new Uint16Array(cellCount)] as const;
+  const filled = () =>
+    [new Uint8Array(cellCount).fill(1), new Uint16Array(cellCount).fill(1)] as const;
+  const [beforeColors, beforeSteps] = fill ? empty() : filled();
+  const [afterColors, afterSteps] = fill ? filled() : empty();
+  return new Command(indices, beforeColors, beforeSteps, afterColors, afterSteps);
+}
+
+describe('storage of a command', () => {
+  test('holds one value per changed cell in each typed array', () => {
+    const grid = new VoxelGrid({ x: 10, y: 10, z: 10 });
+    grid.setVoxel(1, 0, 0, 5, 1);
+
+    const command = createCommand(grid, [
+      { x: 1, y: 0, z: 0, color: 6, step: 300 },
+      { x: 9, y: 9, z: 9, color: 255, step: 65535 },
+      // Already empty: left out, so the arrays hold two changes, not three.
+      { x: 4, y: 0, z: 0, color: 0, step: 0 },
+    ]);
+
+    expect(command.changeCount).toBe(2);
+    expect([...command.indices]).toEqual([1, 999]);
+    expect([...command.beforeColors]).toEqual([5, 0]);
+    expect([...command.beforeSteps]).toEqual([1, 0]);
+    expect([...command.afterColors]).toEqual([6, 255]);
+    expect([...command.afterSteps]).toEqual([300, 65535]);
+  });
+
+  test('a command built from changes gives the same changes back', () => {
+    const changes = [
+      { index: 7, before: { color: 0, step: 0 }, after: { color: 3, step: 2 } },
+      { index: 2, before: { color: 9, step: 1 }, after: { color: 0, step: 0 } },
+    ];
+
+    const command = commandFromChanges(changes);
+
+    expect(command.changeCount).toBe(2);
+    expect(command.changes).toEqual(changes);
+    expect(commandFromChanges([]).changeCount).toBe(0);
+  });
+
+  test('a command built from changes is applied and reverted like any other', () => {
+    const grid = new VoxelGrid({ x: 10, y: 10, z: 10 });
+    grid.setVoxel(2, 0, 0, 9, 1);
+    const command = commandFromChanges([
+      { index: 7, before: { color: 0, step: 0 }, after: { color: 3, step: 2 } },
+      { index: 2, before: { color: 9, step: 1 }, after: { color: 0, step: 0 } },
+    ]);
+
+    applyCommand(grid, command);
+    expect(grid.getVoxel(7, 0, 0)).toEqual({ color: 3, step: 2 });
+    expect(grid.getVoxel(2, 0, 0)).toEqual(EMPTY_VOXEL);
+
+    revertCommand(grid, command);
+    expect(grid.getVoxel(7, 0, 0)).toEqual(EMPTY_VOXEL);
+    expect(grid.getVoxel(2, 0, 0)).toEqual({ color: 9, step: 1 });
+  });
+});
+
+describe('bound on the voxel changes kept for undo', () => {
+  // Eight commands of this size fit under the bound, nine do not.
+  const cellCount = Math.floor(MAX_HISTORY_CHANGES / 8);
+
+  test('the oldest commands are forgotten once the changes exceed the bound', () => {
+    const grid = new VoxelGrid({ x: 128, y: 128, z: 128 });
+    const history = new CommandHistory(grid);
+    for (let executed = 0; executed < 9; executed += 1) {
+      history.execute(bulkCommand(cellCount, executed % 2 === 0));
+    }
+    expect(grid.voxelCount).toBe(cellCount);
+
+    let undone = 0;
+    while (history.undo()) undone += 1;
+
+    expect(undone).toBe(8);
+    // The first command, which filled the cells, was forgotten: they stay filled.
+    expect(grid.voxelCount).toBe(cellCount);
+  });
+
+  test('commands that fit under the bound are all kept', () => {
+    const grid = new VoxelGrid({ x: 128, y: 128, z: 128 });
+    const history = new CommandHistory(grid);
+    for (let executed = 0; executed < 8; executed += 1) {
+      history.execute(bulkCommand(cellCount, executed % 2 === 0));
+    }
+
+    let undone = 0;
+    while (history.undo()) undone += 1;
+
+    expect(undone).toBe(8);
+    expect(grid.voxelCount).toBe(0);
+  });
+
+  test('a command larger than the bound can still be undone, alone', () => {
+    const grid = new VoxelGrid({ x: 128, y: 128, z: 128 });
+    const history = new CommandHistory(grid);
+    history.execute(createCommand(grid, [{ x: 127, y: 127, z: 127, color: 2, step: 1 }]));
+    history.execute(bulkCommand(MAX_HISTORY_CHANGES + 1, true));
+
+    expect(history.undo()).toBe(true);
+    expect(grid.voxelCount).toBe(1);
+    expect(history.canUndo).toBe(false);
+  });
+
+  test('redoing counts the changes again', () => {
+    const grid = new VoxelGrid({ x: 128, y: 128, z: 128 });
+    const history = new CommandHistory(grid);
+    for (let executed = 0; executed < 8; executed += 1) {
+      history.execute(bulkCommand(cellCount, executed % 2 === 0));
+    }
+    let undone = 0;
+    while (history.undo()) undone += 1;
+    while (history.redo()) undone -= 1;
+    expect(undone).toBe(0);
+    history.execute(bulkCommand(cellCount, true));
+
+    while (history.undo()) undone += 1;
+
+    expect(undone).toBe(8);
   });
 });

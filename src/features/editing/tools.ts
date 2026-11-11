@@ -11,6 +11,7 @@
  */
 import {
   EMPTY_COLOR,
+  commandFromChanges,
   createCommand,
   applyCommand,
   type Command,
@@ -310,7 +311,7 @@ export class ToolStroke implements RayTarget {
     const step = createCommand(grid, edits);
     applyCommand(grid, step);
     for (const change of step.changes) this.changes.set(change.index, change);
-    return step.changes.length > 0;
+    return step.changeCount > 0;
   }
 
   /**
@@ -318,9 +319,9 @@ export class ToolStroke implements RayTarget {
    *
    * @returns The command, to record with `CommandHistory.execute` (or the `execute`
    *   action of the editing store). Its changes are already written to the grid, so
-   *   executing it only records it. `changes` is empty when the gesture edited nothing.
+   *   executing it only records it. It has no change when the gesture edited nothing.
    */
   finish(): Command {
-    return { changes: [...this.changes.values()] };
+    return commandFromChanges([...this.changes.values()]);
   }
 }
