@@ -344,12 +344,15 @@ test('F5.4 exporting an empty scene says so and produces no file', async ({ page
   page.on('download', () => {
     downloads += 1;
   });
+  const emptySceneMessage = message(
+    page,
+    'status',
+    'La scène est vide : rien à exporter.',
+  );
 
   await page.getByRole('button', { name: 'Exporter' }).click();
   await page.getByRole('menuitem', { name: '.glb avec étapes' }).click();
-  await expect(
-    message(page, 'status', 'La scène est vide : rien à exporter.'),
-  ).toHaveCount(1);
+  await expect(emptySceneMessage).toHaveCount(1);
   await page.waitForTimeout(1000);
   expect(downloads).toBe(0);
   await page.screenshot({ path: `${EVIDENCE}/empty-scene.png` });
@@ -360,12 +363,17 @@ test('F5.4 exporting an empty scene says so and produces no file', async ({ page
   await clickAndLeave(page, center, away);
   await page.keyboard.press('n');
   await clickAndLeave(page, center, away);
+  await expectFooter(page, 'Étape 2 / 2 · 2 voxels');
   await page.keyboard.press('Control+z');
   await page.keyboard.press('Control+z');
-  await expectFooter(page, '· 0 voxel');
+  await expectFooter(page, 'Étape 2 / 2 · 0 voxel');
+  // The first message leaves the screen by itself after a few seconds. Once it is gone,
+  // a message on screen can only be the answer to the second request, whatever time the
+  // steps above took.
+  await expect(emptySceneMessage).toHaveCount(0, { timeout: 15_000 });
   await page.getByRole('button', { name: 'Exporter' }).click();
   await page.getByRole('menuitem', { name: '.glb avec étapes' }).click();
-  await expect(message(page, 'status', 'La scène est vide')).toHaveCount(2);
+  await expect(emptySceneMessage).toHaveCount(1);
   await page.waitForTimeout(800);
   expect(downloads).toBe(0);
 });
