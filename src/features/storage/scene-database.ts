@@ -4,7 +4,12 @@
  * to. Promise wrapper only: what is stored and when is decided by `autosave.ts`.
  */
 
-/** Name of the database in the browser; one per origin and base path of the app. */
+/**
+ * Name of the database in the browser. The name is constant and a browser keeps one
+ * database of a given name per origin, whatever the path: every copy of the application
+ * served from the same origin shares this one, for example several project sites of one
+ * `account.github.io`.
+ */
 const DATABASE_NAME = 'voxel-studio';
 
 /** Version of the database layout; bump it with a migration when the stores change. */
