@@ -15,7 +15,10 @@ import { loadEnv } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 import { defineConfig } from 'vitest/config';
 
-// Vite loads this file with Node, which needs the extension of a local module.
+// With its extension: Vite warns otherwise, because its next configuration loader hands
+// this file to Node as it is, and Node does not guess the extension of a local module
+// (hence `allowImportingTsExtensions` in `tsconfig.json`). The module itself rather than
+// the index of the feature, which pulls in interface code a Node script cannot load.
 import {
   SERVICE_WORKER_FILE,
   resolveBasePath,
