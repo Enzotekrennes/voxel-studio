@@ -15,6 +15,7 @@ import {
   AgXToneMapping,
   BufferAttribute,
   BufferGeometry,
+  Color,
   MOUSE,
   MathUtils,
   Mesh,
@@ -568,7 +569,9 @@ export class ViewportEngine {
 
   /**
    * Makes sure the passes of the maquette preview exist, creating and checking them on
-   * first use. The objects of the scene are left as they were.
+   * first use. The objects of the scene are left as they were; when the start fails,
+   * even by an exception thrown in the middle of the first draw, so is the renderer:
+   * it draws into the canvas again, and clears as it did before.
    *
    * @returns `true` when the preview can be drawn. `false` when it cannot run on this
    *   graphics card: the reason is then in `availability`, and the failure was logged.
@@ -583,10 +586,14 @@ export class ViewportEngine {
     }
 
     const shown = this.rendering;
+    const { renderer } = this;
+    const clearColor = renderer.getClearColor(new Color());
+    const clearAlpha = renderer.getClearAlpha();
+    const { autoClear } = renderer;
     try {
       const size = this.readBufferSize();
       this.pipeline = createMaquettePipeline({
-        renderer: this.renderer,
+        renderer,
         scene: this.renderScene,
         camera: this.camera,
         backdrop: this.stage.backdrop,
@@ -603,6 +610,12 @@ export class ViewportEngine {
         'The maquette preview could not start; the viewport stays in the editing view.',
         error,
       );
+      // A draw that throws stops between two passes: the renderer is still aimed at an
+      // image of the preview, with the clearing of that pass. Left so, the editing view
+      // would be drawn as that image is, without tone mapping nor output encoding.
+      renderer.setRenderTarget(null);
+      renderer.setClearColor(clearColor, clearAlpha);
+      renderer.autoClear = autoClear;
       this.pipeline?.dispose();
       this.pipeline = null;
       this.availability = { available: false, reason: 'initialization-failed' };
