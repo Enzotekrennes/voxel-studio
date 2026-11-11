@@ -23,8 +23,6 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 import { editingStore, type EditLock, type EditingState } from '../editing';
 import { FIRST_STEP, MAX_STEP, setSceneSteps, type Scene } from '../scene';
 
-import { countVoxelsByStep } from './step-counts';
-
 /**
  * Time each step stays on screen during the replay at speed 1, in milliseconds. Half a
  * second matches the pace of the Blender animation the export feeds (12 frames per step
@@ -221,7 +219,7 @@ export function createStepsStore(
         }
         const { currentStep, stepCount } = get();
         if (stepCount >= MAX_STEP) return { ok: false, reason: 'step-limit' };
-        if (countVoxelsByStep(scene.grid, stepCount)[currentStep] === 0) {
+        if (scene.grid.countVoxelsOfStep(currentStep) === 0) {
           return { ok: false, reason: 'current-step-empty' };
         }
 

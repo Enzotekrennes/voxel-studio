@@ -1,7 +1,7 @@
 /**
  * Voxel count of each build step of a grid.
- * Exposes `countVoxelsByStep`, used to refuse a new step after an empty one and to draw
- * the gauges of the timeline. Pure computation on the scene model.
+ * Exposes `countVoxelsByStep`, used to draw the gauges of the timeline. Pure computation
+ * on the scene model. A single step is read from the grid itself (`countVoxelsOfStep`).
  */
 import type { VoxelGrid } from '../scene';
 
