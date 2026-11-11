@@ -4,7 +4,9 @@
  * a "new visit", the save waits for a pause (a short one for a small scene) and runs at
  * once when the page is hidden or left, a change made right before leaving survives a
  * browser that drops the exit write, the newer of the two stores is restored, an
- * unreadable save is ignored with a message, and the application runs without storage.
+ * unreadable save is ignored with a message, a saved scene too heavy to be displayed is
+ * neither opened nor erased, `?reset` in the address starts without the saved scene, and
+ * the application runs without storage.
  */
 import { IDBFactory, IDBObjectStore, IDBTransaction } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -17,6 +19,7 @@ import { stepsStore } from '../steps';
 import {
   AUTOSAVE_DELAY_MS,
   AUTOSAVE_DISABLED_MESSAGE,
+  SAVE_TOO_HEAVY_MESSAGE,
   SMALL_SCENE_AUTOSAVE_DELAY_MS,
   SMALL_SCENE_MAX_VOXELS,
   STORAGE_FULL_MESSAGE,
@@ -27,6 +30,7 @@ import { EXIT_COPY_MAX_LENGTH, openExitCopyStore } from './exit-copy';
 import { parseProject, serializeProject } from './project-file';
 import { markSavedToFile, notifyPaletteEdited, saveStatusStore } from './save-status';
 import { openSceneDatabase } from './scene-database';
+import { HEAVY_CHECKERBOARD_SIZE, createCheckerboardScene } from './test-support';
 
 let factory: IDBFactory;
 let stopStorage: (() => void) | null = null;
@@ -92,6 +96,15 @@ function recordOf(voxelCount: number, savedAt: number, name?: string): AutosaveR
   const scene = createScene({ x: 8, y: 8, z: 8 }, name);
   for (let x = 0; x < voxelCount; x += 1) scene.grid.setVoxel(x, 0, 0, 1, 1);
   return { project: serializeProject(scene), unsavedChanges: true, savedAt };
+}
+
+/** A record holding a valid scene that is too heavy to be displayed. */
+function heavyRecord(savedAt: number): AutosaveRecord {
+  return {
+    project: serializeProject(createCheckerboardScene(HEAVY_CHECKERBOARD_SIZE)),
+    unsavedChanges: true,
+    savedAt,
+  };
 }
 
 /** Scene currently open in the editing store, or `null`. */
@@ -765,6 +778,224 @@ describe('restoring at start', () => {
     const saved = await storedScene();
     expect(saved.grid.size).toEqual({ x: 32, y: 32, z: 32 });
     expect(saved.grid.voxelCount).toBe(1);
+  });
+});
+
+describe('restoring a scene too heavy to be displayed', () => {
+  test('does not open it, says why, and keeps it saved until the scene is changed', async () => {
+    // Regression: the scene was opened and meshed at every start, which froze or
+    // crashed the tab before the user could do anything about it.
+    await storeRecord(heavyRecord(100));
+
+    await start();
+
+    expect(openScene()).toBeNull();
+    expect(toast.warning).toHaveBeenCalledTimes(1);
+    expect(toast.warning).toHaveBeenCalledWith(SAVE_TOO_HEAVY_MESSAGE, {
+      persistent: true,
+      unique: true,
+    });
+    expect(SAVE_TOO_HEAVY_MESSAGE).toBe(
+      "La dernière scène sauvegardée dans le navigateur est trop lourde à afficher (plus de 2,4 millions de faces visibles) et n'a pas été ouverte. Une scène vide est ouverte à la place ; la sauvegarde sera remplacée dès que vous modifierez cette scène.",
+    );
+
+    // The editor opens its empty first scene: the heavy save stays.
+    editingStore.getState().openScene(createScene({ x: 32, y: 32, z: 32 }));
+    vi.advanceTimersByTime(AUTOSAVE_DELAY_MS);
+    window.dispatchEvent(new Event('pagehide'));
+    expect(((await storedRecord()) as AutosaveRecord).savedAt).toBe(100);
+    expect(exitCopyText()).toBeNull();
+
+    // Once the user has made something of the new scene, it is saved as usual.
+    layVoxel(0);
+    vi.advanceTimersByTime(AUTOSAVE_DELAY_MS);
+    const saved = await storedScene();
+    expect(saved.grid.size).toEqual({ x: 32, y: 32, z: 32 });
+    expect(saved.grid.voxelCount).toBe(1);
+    expect(((await storedRecord()) as AutosaveRecord).savedAt).toBeGreaterThan(100);
+  });
+
+  test('does not open it from the exit copy either, nor an older scene in its place', async () => {
+    await storeRecord(recordOf(1, 100, 'Ancienne'));
+    const copy = leaveExitCopy(heavyRecord(200));
+    expect(exitCopyText()).toBe(copy);
+    const put = vi.spyOn(IDBObjectStore.prototype, 'put');
+
+    await start();
+
+    // The newest save is the heavy one: opening the older would go back in time.
+    expect(openScene()).toBeNull();
+    expect(toast.warning).toHaveBeenCalledWith(SAVE_TOO_HEAVY_MESSAGE, {
+      persistent: true,
+      unique: true,
+    });
+    // Both stores are left as they were.
+    expect(exitCopyText()).toBe(copy);
+    expect(put).not.toHaveBeenCalled();
+    expect(((await storedRecord()) as AutosaveRecord).savedAt).toBe(100);
+  });
+
+  test('dates the scene saved afterwards later than the heavy one it replaces', async () => {
+    // Saved while the clock of the machine was an hour ahead.
+    const ahead = Date.now() + 3_600_000;
+    leaveExitCopy(heavyRecord(ahead));
+    await start();
+    editingStore.getState().openScene(createScene({ x: 32, y: 32, z: 32 }));
+
+    layVoxel(0);
+    vi.advanceTimersByTime(AUTOSAVE_DELAY_MS);
+
+    // Otherwise the next start would prefer the heavy exit copy to this scene.
+    expect(((await storedRecord()) as AutosaveRecord).savedAt).toBeGreaterThan(ahead);
+    await visitAgain();
+    expect(openScene()?.grid.voxelCount).toBe(1);
+    expect(exitCopyText()).toBeNull();
+  });
+});
+
+describe('the date of a record', () => {
+  test.each([
+    ['a negative date', -1],
+    ['a date that is not a whole number of milliseconds', 1.5],
+    ['a date past the largest exact integer', Number.MAX_SAFE_INTEGER + 2],
+    ['a date beyond any bound', 1e300],
+  ])('refuses a record of IndexedDB carrying %s', async (_case, savedAt) => {
+    await storeRecord({ ...recordOf(1, 0), savedAt });
+
+    await start();
+
+    expect(openScene()).toBeNull();
+    expect(toast.warning).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(toast.warning).mock.calls[0]?.[0]).toContain('format inattendu');
+  });
+
+  test('refuses an exit copy carrying a date beyond any bound', async () => {
+    await storeRecord(recordOf(1, 100));
+    leaveExitCopy({ ...recordOf(2, 0), savedAt: 1e300 });
+
+    await start();
+
+    // Accepted, that copy would pass for the newest save for ever.
+    expect(openScene()?.grid.voxelCount).toBe(1);
+    expect(exitCopyText()).toBeNull();
+  });
+
+  test('accepts the latest date there is, and keeps saving a readable record', async () => {
+    await storeRecord(recordOf(1, Number.MAX_SAFE_INTEGER));
+    await start();
+    expect(openScene()?.grid.voxelCount).toBe(1);
+
+    layVoxel(1);
+    vi.advanceTimersByTime(AUTOSAVE_DELAY_MS);
+
+    // Dated one more, the record would be refused at the next start.
+    expect(((await storedRecord()) as AutosaveRecord).savedAt).toBe(
+      Number.MAX_SAFE_INTEGER,
+    );
+    await visitAgain();
+    expect(openScene()?.grid.voxelCount).toBe(2);
+    expect(toast.warning).not.toHaveBeenCalled();
+  });
+});
+
+describe('starting with ?reset in the address', () => {
+  afterEach(() => {
+    window.history.replaceState(null, '', '/');
+  });
+
+  test('opens no scene and does not read the saved one, which the next save replaces', async () => {
+    await storeRecord(recordOf(2, 100));
+    leaveExitCopy(recordOf(3, 200));
+    window.history.replaceState(null, '', '/?reset');
+    const get = vi.spyOn(IDBObjectStore.prototype, 'get');
+
+    await start();
+
+    expect(openScene()).toBeNull();
+    expect(get).not.toHaveBeenCalled();
+    expect(exitCopyText()).toBeNull();
+    expect(toast.warning).not.toHaveBeenCalled();
+    // Used once: reloading the page must not start empty again.
+    expect(window.location.search).toBe('');
+    expect(((await storedRecord()) as AutosaveRecord).savedAt).toBe(100);
+
+    // The editor opens its empty first scene, saved like any new scene.
+    editingStore.getState().openScene(createScene({ x: 32, y: 32, z: 32 }));
+    vi.advanceTimersByTime(AUTOSAVE_DELAY_MS);
+    const saved = await storedScene();
+    expect(saved.grid.size).toEqual({ x: 32, y: 32, z: 32 });
+    expect(saved.grid.voxelCount).toBe(0);
+  });
+
+  test('gets past a saved scene too heavy to be displayed, without a message', async () => {
+    await storeRecord(heavyRecord(100));
+    window.history.replaceState(null, '', '/?reset=1');
+
+    await start();
+    editingStore.getState().openScene(createScene({ x: 32, y: 32, z: 32 }));
+    vi.advanceTimersByTime(AUTOSAVE_DELAY_MS);
+
+    expect(toast.warning).not.toHaveBeenCalled();
+    expect((await storedScene()).grid.voxelCount).toBe(0);
+  });
+
+  test('keeps the rest of the address', async () => {
+    window.history.replaceState(null, '', '/?ref=portfolio&reset#aide');
+
+    await start();
+
+    expect(window.location.pathname).toBe('/');
+    expect(window.location.search).toBe('?ref=portfolio');
+    expect(window.location.hash).toBe('#aide');
+  });
+
+  test('is seen by both starts when the storage is started twice in a row', async () => {
+    // React strict mode mounts the application twice: the second start must not
+    // restore the scene because the first one removed the request from the address.
+    await storeRecord(recordOf(2, 100));
+    window.history.replaceState(null, '', '/?reset');
+
+    const first = startSceneStorage({ indexedDb: factory });
+    const second = startSceneStorage({ indexedDb: factory });
+    (await first)();
+    stopStorage = await second;
+
+    expect(openScene()).toBeNull();
+    expect(window.location.search).toBe('');
+  });
+
+  test('restores as usual at the next start', async () => {
+    await storeRecord(recordOf(2, 100));
+    window.history.replaceState(null, '', '/?reset');
+    await start();
+    editingStore.getState().openScene(createScene({ x: 32, y: 32, z: 32 }));
+    layVoxel(0);
+    vi.advanceTimersByTime(AUTOSAVE_DELAY_MS);
+    await storedRecord();
+
+    await visitAgain();
+
+    expect(openScene()?.grid.size).toEqual({ x: 32, y: 32, z: 32 });
+    expect(openScene()?.grid.voxelCount).toBe(1);
+  });
+
+  test('is removed from the address when the browser offers no storage', async () => {
+    window.history.replaceState(null, '', '/?reset');
+
+    stopStorage = await startSceneStorage({ indexedDb: undefined });
+
+    expect(openScene()).toBeNull();
+    expect(window.location.search).toBe('');
+  });
+
+  test('is not mistaken for a parameter that merely looks like it', async () => {
+    await storeRecord(recordOf(2, 100));
+    window.history.replaceState(null, '', '/?resets=1&noreset');
+
+    await start();
+
+    expect(openScene()?.grid.voxelCount).toBe(2);
+    expect(window.location.search).toBe('?resets=1&noreset');
   });
 });
 

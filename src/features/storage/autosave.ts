@@ -3,7 +3,8 @@
  * Exposes `startSceneStorage`, which does both, the delays of the save and the messages
  * shown when the storage is unavailable or its content unreadable. The saved content is
  * the text of a project file (`project-file.ts`), so a restored scene goes through the
- * same validation as an opened file.
+ * same validation as an opened file, weight included (`scene-weight.ts`). Opening the
+ * application with `?reset` in its address skips the restoration (`reset-request.ts`).
  *
  * The scene is saved in IndexedDB (`scene-database.ts`). A browser may drop an IndexedDB
  * write started while the page goes away, so whatever IndexedDB has not confirmed when
@@ -24,8 +25,10 @@ import {
 } from './exit-copy';
 import { saveProject, projectErrorReason } from './project-actions';
 import { parseProject, serializeProject } from './project-file';
+import { clearResetRequest, isResetRequested } from './reset-request';
 import { saveStatusStore } from './save-status';
 import { openSceneDatabase, type SceneDatabase } from './scene-database';
+import { TOO_HEAVY_REASON, isTooHeavyToOpen } from './scene-weight';
 
 /**
  * Time without any change after which the scene is written, in milliseconds. Long
@@ -63,6 +66,17 @@ export const STORAGE_FULL_MESSAGE =
 export const AUTOSAVE_FAILED_MESSAGE =
   'La sauvegarde automatique dans le navigateur a échoué. Enregistrez la scène dans un fichier pour ne rien perdre.';
 
+/** Message shown when the saved scene is too heavy to be displayed and was left aside. */
+export const SAVE_TOO_HEAVY_MESSAGE = `La dernière scène sauvegardée dans le navigateur est trop lourde à afficher (${TOO_HEAVY_REASON}) et n'a pas été ouverte. Une scène vide est ouverte à la place ; la sauvegarde sera remplacée dès que vous modifierez cette scène.`;
+
+/**
+ * Latest `savedAt` a record may carry: the largest integer that numbers still tell from
+ * its neighbors. A record is dated after the one it follows, so its date must stay a
+ * number that can be compared and incremented; the clock of a machine is about 285 000
+ * years away from this bound, which only a record written by hand can approach.
+ */
+const MAX_SAVED_AT = Number.MAX_SAFE_INTEGER;
+
 /** What is stored in the browser; source of truth of {@link AutosaveRecord}. */
 const autosaveRecordSchema = z.object({
   /** Text of a project file holding the scene. */
@@ -70,10 +84,11 @@ const autosaveRecordSchema = z.object({
   /** Whether the scene had changes not saved in a file when it was stored. */
   unsavedChanges: z.boolean(),
   /**
-   * When the record was made, in milliseconds since the Unix epoch, and always later
-   * than the record it follows. Tells which of two records is the newer one.
+   * When the record was made, in whole milliseconds since the Unix epoch, from 0 to
+   * `MAX_SAVED_AT`, and later than the record it follows. Tells which of two records is
+   * the newer one.
    */
-  savedAt: z.number(),
+  savedAt: z.int().min(0).max(MAX_SAVED_AT),
 });
 
 /** Record of the automatically saved scene. */
@@ -109,7 +124,10 @@ interface ExitCopy {
 
 /** What the restoration leaves to the automatic save that follows it. */
 interface RestoreOutcome {
-  /** `savedAt` of the restored record; 0 when no scene was restored. */
+  /**
+   * `savedAt` of the restored record, or of the record left aside because its scene is
+   * too heavy; 0 otherwise. The records made afterwards are dated later.
+   */
   readonly savedAt: number;
   /**
    * Set when the scene was restored from the exit copy: the restored record, which
@@ -117,17 +135,18 @@ interface RestoreOutcome {
    */
   readonly pending: { readonly record: AutosaveRecord; readonly copy: ExitCopy } | null;
   /**
-   * Whether IndexedDB refused to give the saved record. It may be a valid save: the
-   * empty scene opened instead must not replace it.
+   * Whether a saved scene was left aside though it may be worth keeping: IndexedDB
+   * refused to give the record, or the scene is too heavy to be displayed. The empty
+   * scene opened instead must not replace it.
    */
-  readonly saveUnreadable: boolean;
+  readonly saveSetAside: boolean;
 }
 
 /** Outcome of a restoration that restored nothing and has nothing to protect. */
 const NOTHING_RESTORED: RestoreOutcome = {
   savedAt: 0,
   pending: null,
-  saveUnreadable: false,
+  saveSetAside: false,
 };
 
 /** Tells the user that the saved scene could not be used and was left aside. */
@@ -168,7 +187,9 @@ function parseExitCopy(text: string): AutosaveRecord | null {
  *   "unsaved changes" status stored with the scene. An unreadable record of IndexedDB is
  *   reported to the user when no scene could be opened, and otherwise ignored: it is
  *   overwritten by the next save. An exit copy that is unreadable, or not newer than the
- *   record of IndexedDB, is removed without a word.
+ *   record of IndexedDB, is removed without a word. A valid scene too heavy to be
+ *   displayed (`isTooHeavyToOpen`) is not opened, and no older one in its place: a
+ *   message says so, no scene is open and both stores are left as they are.
  */
 async function restoreScene(
   database: SceneDatabase,
@@ -185,13 +206,13 @@ async function restoreScene(
 
   let stored: unknown;
   let unreadableReason: string | null = null;
-  let saveUnreadable = false;
+  let saveSetAside = false;
   try {
     stored = await database.read();
   } catch (error) {
     console.warn('Reading the automatically saved scene failed.', error);
     unreadableReason = 'lecture refusée par le navigateur';
-    saveUnreadable = true;
+    saveSetAside = true;
   }
   // A scene may have been opened while the storage was read: it wins.
   if (editingStore.getState().session !== null) return NOTHING_RESTORED;
@@ -223,6 +244,12 @@ async function restoreScene(
       else exitCopies.remove(copy.text);
       continue;
     }
+    if (isTooHeavyToOpen(result.scene.grid)) {
+      // Meshing it would freeze or crash the tab, at this start and at every later one.
+      console.warn('The automatically saved scene is too heavy to be displayed.');
+      toast.warning(SAVE_TOO_HEAVY_MESSAGE, { persistent: true, unique: true });
+      return { savedAt: record.savedAt, pending: null, saveSetAside: true };
+    }
     editingStore.getState().openScene(result.scene);
     saveStatusStore.setState({ unsavedChanges: record.unsavedChanges });
     // IndexedDB holds this scene: a copy still there is the same save or an older one.
@@ -230,12 +257,28 @@ async function restoreScene(
     return {
       savedAt: record.savedAt,
       pending: copy === null ? null : { record, copy },
-      saveUnreadable: false,
+      saveSetAside: false,
     };
   }
 
   if (unreadableReason !== null) reportUnreadableSave(unreadableReason);
-  return { ...NOTHING_RESTORED, saveUnreadable };
+  return { ...NOTHING_RESTORED, saveSetAside };
+}
+
+/**
+ * Starts without the saved scene, on a reset request: nothing is restored, so the editor
+ * opens its empty first scene, which the automatic save then writes over the saved one
+ * like any new scene.
+ *
+ * @param exitCopies - Store of the copy made when the page was last hidden or left.
+ * @returns The outcome of a restoration that restored nothing.
+ * @remarks The record of IndexedDB is not read. The exit copy is removed without being
+ *   examined: left in place, a later start could restore it over the new scene.
+ */
+function skipRestoration(exitCopies: ExitCopyStore): RestoreOutcome {
+  const copyText = exitCopies.read();
+  if (copyText !== null) exitCopies.remove(copyText);
+  return NOTHING_RESTORED;
 }
 
 /**
@@ -260,8 +303,9 @@ async function restoreScene(
  * @param exitCopies - Store of the copy made when the page is hidden or left.
  * @param delayMs - Pause after the last change before writing a scene that is not small.
  * @param restored - Outcome of the restoration that preceded. A scene restored from the
- *   exit copy is written to IndexedDB at once; while the saved record could not be read,
- *   an empty scene without any change is not written over it.
+ *   exit copy is written to IndexedDB at once; while a saved scene is set aside (record
+ *   that could not be read, scene too heavy), an empty scene without any change is not
+ *   written over it.
  * @returns A function that stops saving and closes the storage; a save still waiting
  *   for its delay is written first.
  */
@@ -281,7 +325,7 @@ function startAutosave(
   let unconfirmed: AutosaveRecord | null = null;
   // Exit copy this page answers for: written here, or found at start and restored.
   let exitCopy: ExitCopy | null = restored.pending?.copy ?? null;
-  let keepUnreadableSave = restored.saveUnreadable;
+  let keepSaveSetAside = restored.saveSetAside;
 
   const reportFailure = (error: unknown): void => {
     console.error('The automatic save failed.', error);
@@ -319,14 +363,15 @@ function startAutosave(
     const scene = editingStore.getState().session?.scene;
     if (scene === undefined) return;
     const { unsavedChanges } = saveStatusStore.getState();
-    if (keepUnreadableSave) {
-      // The scene the editor opened because nothing could be read: writing it would
-      // replace a save that may be valid with nothing.
+    if (keepSaveSetAside) {
+      // The scene the editor opened because the saved one could not be read or
+      // displayed: writing it would replace a save that may be valid with nothing.
       if (scene.grid.voxelCount === 0 && !unsavedChanges) return;
-      keepUnreadableSave = false;
+      keepSaveSetAside = false;
     }
-    // Later than the previous record even if the clock of the machine went back.
-    lastSavedAt = Math.max(Date.now(), lastSavedAt + 1);
+    // Later than the previous record even if the clock of the machine went back, short
+    // of the bound: a date past it would make the record unreadable at the next start.
+    lastSavedAt = Math.min(Math.max(Date.now(), lastSavedAt + 1), MAX_SAVED_AT);
     send({ project: serializeProject(scene), unsavedChanges, savedAt: lastSavedAt });
   };
 
@@ -378,7 +423,8 @@ function startAutosave(
 
 /**
  * Starts the local storage of the scene: restores the scene saved in the browser, if
- * any and if no scene is open yet, then saves the scene being edited after each change
+ * any, if no scene is open yet and unless the address of the page asks for a reset (see
+ * `reset-request.ts`), then saves the scene being edited after each change
  * (voxels, step counters, palette, another scene opened) once the changes pause
  * (`SMALL_SCENE_AUTOSAVE_DELAY_MS` for a small scene, `AUTOSAVE_DELAY_MS` otherwise),
  * and at once when the page is hidden or left.
@@ -394,11 +440,17 @@ function startAutosave(
  *   is absent, refused or full). May replace the session of the editing store, listens
  *   to `visibilitychange` and `pagehide`, shows messages. Nothing is written before the
  *   restoration is over. When no scene was restored the editing store is left without
- *   session: the editor opens its empty first scene.
+ *   session: the editor opens its empty first scene. A saved scene too heavy to be
+ *   displayed is not restored and stays saved until the user changes the scene opened
+ *   instead. On a reset request the saved scene is not read, the exit copy is removed
+ *   and the reset parameter is taken out of the address.
  */
 export async function startSceneStorage(
   options: SceneStorageOptions = {},
 ): Promise<() => void> {
+  // Read before anything is awaited: when the application starts the storage twice in a
+  // row (React strict mode), both calls must see a request that the first one removes.
+  const resetRequested = isResetRequested();
   let database: SceneDatabase;
   try {
     // Read here, where a failure is caught: a browser that denies storage may throw a
@@ -414,12 +466,17 @@ export async function startSceneStorage(
   } catch (error) {
     console.warn('Automatic save disabled: the browser storage is unavailable.', error);
     toast.warning(AUTOSAVE_DISABLED_MESSAGE, { persistent: true, unique: true });
+    // Nothing is saved here, so there is nothing to skip: the request is honored.
+    if (resetRequested) clearResetRequest();
     return () => undefined;
   }
   const exitCopies = openExitCopyStore(
     'exitStorage' in options ? options.exitStorage : browserLocalStorage(),
   );
-  const restored = await restoreScene(database, exitCopies);
+  const restored = resetRequested
+    ? skipRestoration(exitCopies)
+    : await restoreScene(database, exitCopies);
+  if (resetRequested) clearResetRequest();
   return startAutosave(
     database,
     exitCopies,

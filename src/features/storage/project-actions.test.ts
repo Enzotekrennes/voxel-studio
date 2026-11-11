@@ -2,7 +2,8 @@
  * Unit tests of the "Ouvrir" and "Enregistrer" file actions, with the file picker, the
  * download and the confirmation box replaced by stubs: a valid file replaces the scene
  * (after a confirmation when it has unsaved changes), an invalid one leaves it intact
- * with an error message, and saving downloads a file that reads back.
+ * with an error message, a valid scene too heavy to be displayed is refused the same
+ * way, and saving downloads a file that reads back.
  */
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
@@ -14,6 +15,7 @@ import { downloadFile, pickFile } from './file-transfer';
 import { openProject, saveProject } from './project-actions';
 import { MAX_PROJECT_FILE_BYTES, parseProject, serializeProject } from './project-file';
 import { saveStatusStore } from './save-status';
+import { HEAVY_CHECKERBOARD_SIZE, createCheckerboardScene } from './test-support';
 
 vi.mock('./file-transfer', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./file-transfer')>()),
@@ -144,6 +146,50 @@ test.each([
     expect(confirm).not.toHaveBeenCalled();
   },
 );
+
+test('a valid scene too heavy to be displayed is refused and the scene stays intact', async () => {
+  // Regression: such a file used to be opened, and meshing it froze or crashed the tab.
+  const current = openEditedScene();
+  const confirm = answerConfirmation(true);
+  chooseFile(
+    serializeProject(createCheckerboardScene(HEAVY_CHECKERBOARD_SIZE)),
+    'damier.voxstudio',
+  );
+  const statusBefore = saveStatusStore.getState();
+
+  await openProject({ scene: current, engine: null });
+
+  expect(openScene()).toBe(current);
+  expect(current.grid.voxelCount).toBe(1);
+  expect(editingStore.getState().canUndo).toBe(true);
+  // Nothing to save again: the automatic save keeps the scene being edited.
+  expect(saveStatusStore.getState()).toBe(statusBefore);
+  expect(toast.error).toHaveBeenCalledTimes(1);
+  expect(toast.error).toHaveBeenCalledWith(
+    "Ouverture impossible : la scène de « damier.voxstudio » est trop lourde à afficher (plus de 2,4 millions de faces visibles). Ouvrez un fichier dont le modèle compte moins de voxels isolés. La scène en cours n'a pas été modifiée.",
+  );
+  expect(toast.success).not.toHaveBeenCalled();
+  expect(confirm).not.toHaveBeenCalled();
+});
+
+test('a scene just under the weight limit is opened', async () => {
+  // A filled block shows only its outer faces, however many voxels it holds.
+  const current = createScene({ x: 8, y: 8, z: 8 }, 'En cours');
+  editingStore.getState().openScene(current);
+  const block = createScene({ x: 96, y: 96, z: 96 }, 'Bloc');
+  for (let z = 0; z < 96; z += 1) {
+    for (let y = 0; y < 96; y += 1) {
+      for (let x = 0; x < 96; x += 1) block.grid.setVoxel(x, y, z, 1, 1);
+    }
+  }
+  chooseFile(serializeProject(block), 'bloc.voxstudio');
+
+  await openProject({ scene: current, engine: null });
+
+  expect(openScene().name).toBe('Bloc');
+  expect(openScene().grid.voxelCount).toBe(96 ** 3);
+  expect(toast.error).not.toHaveBeenCalled();
+});
 
 test('a file over the size limit is refused without being read', async () => {
   const current = openEditedScene();

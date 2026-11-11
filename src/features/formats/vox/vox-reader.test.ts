@@ -2,7 +2,8 @@
  * Unit tests of the `.vox` reader against files assembled by hand from the format
  * specification: the reference file (positions after the axis conversion, colors with
  * the palette shift), skipped chunks, the default palette, several models, and every
- * refusal (header, truncation, chunk lengths, size, voxel count, bounds, color index).
+ * refusal (header, truncation, chunk lengths, number of chunks, size, voxel count against
+ * the chunk and against the model, bounds, color index).
  */
 import { expect, test } from 'vitest';
 
@@ -18,7 +19,12 @@ import {
   voxFile,
   voxelsChunk,
 } from './test-support';
-import { MAX_VOX_FILE_BYTES, readVox, type VoxReadResult } from './vox-reader';
+import {
+  MAX_VOX_CHUNK_COUNT,
+  MAX_VOX_FILE_BYTES,
+  readVox,
+  type VoxReadResult,
+} from './vox-reader';
 
 /** Error code of a refused file, or `undefined` when the file was read. */
 function refusalCode(result: VoxReadResult): string | undefined {
@@ -132,11 +138,65 @@ test('only the first model of a file with several is read, with a warning', () =
 
 test('a model without voxel and a position stored twice are accepted', () => {
   expect(sortedVoxels(readVox(voxFile(sizeChunk(1, 1, 1), voxelsChunk())))).toEqual([]);
+  // Two records for two cells: the count fits the model, the position is repeated.
   expect(
     sortedVoxels(
-      readVox(voxFile(sizeChunk(1, 1, 1), voxelsChunk([0, 0, 0, 3], [0, 0, 0, 4]))),
+      readVox(voxFile(sizeChunk(2, 1, 1), voxelsChunk([0, 0, 0, 3], [0, 0, 0, 4]))),
     ),
   ).toEqual([{ x: 0, y: 0, z: 0, color: 4, step: 1 }]);
+});
+
+test('a model holding more voxels than it has cells is refused for its voxel count', () => {
+  // The count matches the length of the chunk, so only the model size can refuse it.
+  const result = readVox(
+    voxFile(sizeChunk(1, 1, 2), voxelsChunk([0, 0, 0, 3], [0, 0, 1, 3], [0, 0, 0, 4])),
+  );
+
+  expect(refusalCode(result)).toBe('INVALID_VOXEL_COUNT');
+  expect(!result.ok && result.error.detail).toContain('more than the 2 cells');
+});
+
+test('a model holding exactly one voxel per cell is accepted', () => {
+  const result = readVox(
+    voxFile(sizeChunk(1, 1, 2), voxelsChunk([0, 0, 0, 3], [0, 0, 1, 3])),
+  );
+
+  expect(sortedVoxels(result)).toHaveLength(2);
+});
+
+/**
+ * Builds a file whose `MAIN` chunk holds a one-voxel model followed by empty chunks.
+ *
+ * @param emptyChunkCount - Number of chunks without content put after the model.
+ * @returns The file; `MAIN` then holds `emptyChunkCount + 2` chunks.
+ */
+function modelFollowedByEmptyChunks(emptyChunkCount: number): ArrayBuffer {
+  const model = voxFile(sizeChunk(1, 1, 1), voxelsChunk([0, 0, 0, 1]));
+  const chunkHeaderBytes = 12;
+  const file = new Uint8Array(model.byteLength + emptyChunkCount * chunkHeaderBytes);
+  file.set(new Uint8Array(model));
+  const view = new DataView(file.buffer);
+  // Children length of "MAIN", after the 8-byte file header, the id and the content length.
+  view.setUint32(16, view.getUint32(16, true) + emptyChunkCount * chunkHeaderBytes, true);
+  const note = Array.from('NOTE', (character) => character.charCodeAt(0));
+  for (let index = 0; index < emptyChunkCount; index += 1) {
+    // Id only: the content and children lengths stay at zero.
+    file.set(note, model.byteLength + index * chunkHeaderBytes);
+  }
+  return file.buffer;
+}
+
+test('a file stuffed with more chunks than the limit is refused', () => {
+  // Without a limit, a 128 MiB file of empty chunks lists 11 million of them.
+  const result = readVox(modelFollowedByEmptyChunks(MAX_VOX_CHUNK_COUNT - 1));
+
+  expect(refusalCode(result)).toBe('TOO_MANY_CHUNKS');
+});
+
+test('a file holding exactly as many chunks as the limit is read', () => {
+  const result = readVox(modelFollowedByEmptyChunks(MAX_VOX_CHUNK_COUNT - 2));
+
+  expect(sortedVoxels(result)).toEqual([{ x: 0, y: 0, z: 0, color: 1, step: 1 }]);
 });
 
 test('the reference file cut at any length is refused as truncated', () => {

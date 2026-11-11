@@ -9,8 +9,10 @@ import { toast } from '../../../components/ui';
 import { editingStore } from '../../editing';
 import type { FileActionHandler } from '../../shell';
 import {
+  TOO_HEAVY_REASON,
   confirmReplacingScene,
   downloadFile,
+  isTooHeavyToOpen,
   markUnsavedChanges,
   pickFile,
   sceneFileName,
@@ -26,12 +28,16 @@ const VOX_MEDIA_TYPE = 'application/octet-stream';
 /** Bytes in a mebibyte, to word the size limit. */
 const BYTES_PER_MEBIBYTE = 1024 * 1024;
 
+/** Reason given for a file that is laid out as no MagicaVoxel file is. */
+const UNEXPECTED_STRUCTURE_REASON = 'structure du fichier inattendue';
+
 /** Why a `.vox` file is refused, in French, to complete "… n'est pas lisible (…)". */
 const ERROR_REASONS: Readonly<Record<VoxReadErrorCode, string>> = {
   FILE_TOO_LARGE: `fichier trop volumineux, ${String(Math.floor(MAX_VOX_FILE_BYTES / BYTES_PER_MEBIBYTE))} Mo au maximum`,
   INVALID_HEADER: "son contenu n'est pas celui d'un fichier MagicaVoxel",
   TRUNCATED_FILE: 'fichier incomplet, peut-être tronqué pendant une copie',
-  MISSING_MAIN_CHUNK: 'structure du fichier inattendue',
+  MISSING_MAIN_CHUNK: UNEXPECTED_STRUCTURE_REASON,
+  TOO_MANY_CHUNKS: UNEXPECTED_STRUCTURE_REASON,
   INVALID_CHUNK_LENGTH: 'un bloc du fichier annonce une longueur incohérente',
   MISSING_MODEL: 'le fichier ne contient aucun modèle',
   INVALID_SIZE: 'taille du modèle hors de 1 à 256',
@@ -58,6 +64,16 @@ function reportRefusedFile(fileName: string, code: VoxReadErrorCode): void {
   );
 }
 
+/**
+ * Tells the user that the model of a valid file is too heavy to be displayed, and that
+ * the scene being edited is untouched.
+ */
+function reportTooHeavyFile(fileName: string): void {
+  toast.error(
+    `Import impossible : le modèle de « ${fileName} » est trop lourd à afficher (${TOO_HEAVY_REASON}). Simplifiez-le dans MagicaVoxel, par exemple en réduisant le nombre de voxels isolés, puis réimportez-le. La scène en cours n'a pas été modifiée.`,
+  );
+}
+
 /** Words a number of voxels in French: "1 voxel", "12 voxels". */
 function voxelCountText(count: number): string {
   return `${String(count)} ${count > 1 ? 'voxels' : 'voxel'}`;
@@ -79,9 +95,12 @@ function sceneNameFromFile(fileName: string): string {
  * @throws Error (rejected promise) when the browser cannot read the chosen file; the
  *   shell reports it as an unexpected error.
  * @remarks The file is validated entirely before the scene being edited is replaced: on
- *   any error, a message says why and the current scene is left untouched. When the
- *   current scene has changes not saved in a file, the user is asked to confirm its
- *   replacement. On success, replaces the session of the editing store (undo history
+ *   any error, a message says why and the current scene is left untouched. The same
+ *   goes for a valid file whose model is too heavy to be displayed (`isTooHeavyToOpen`
+ *   of the storage feature): it is refused before anything is meshed, and neither the
+ *   current scene nor its automatic save changes. When the current scene has changes
+ *   not saved in a file, the user is asked to confirm its replacement. On success,
+ *   replaces the session of the editing store (undo history
  *   included) with a scene named after the file, every voxel at step 1; marks it as
  *   not saved in a project file; shows the number of voxels imported, as a warning when
  *   the file held several models, of which only the first is read. Files bigger than
@@ -98,6 +117,11 @@ export const importVox: FileActionHandler = async () => {
   if (!result.ok) {
     console.warn(`.vox file "${file.name}" refused.`, result.error);
     reportRefusedFile(file.name, result.error.code);
+    return;
+  }
+  if (isTooHeavyToOpen(result.scene.grid)) {
+    console.warn(`.vox file "${file.name}" refused: its model is too heavy.`);
+    reportTooHeavyFile(file.name);
     return;
   }
   if (!confirmReplacingScene(file.name)) return;

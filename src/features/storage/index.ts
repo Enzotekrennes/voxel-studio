@@ -3,8 +3,8 @@
  * writing), the "Ouvrir" and "Enregistrer" file actions, the automatic save in the
  * browser with its restoration at start, the "unsaved changes" status, and the helpers
  * every file action shares (file picker, download, file name, confirmation before a
- * file replaces an unsaved scene). Other features import
- * from here only.
+ * file replaces an unsaved scene, weight limit of a scene that comes from a file). Other
+ * features import from here only.
  */
 export {
   AUTOSAVE_DELAY_MS,
@@ -13,7 +13,12 @@ export {
   type AutosaveRecord,
   type SceneStorageOptions,
 } from './autosave';
-export { downloadFile, pickFile, sceneFileName } from './file-transfer';
+export {
+  DOWNLOAD_URL_REVOKE_DELAY_MS,
+  downloadFile,
+  pickFile,
+  sceneFileName,
+} from './file-transfer';
 export { openProject, projectErrorReason, saveProject } from './project-actions';
 export {
   MAX_PROJECT_FILE_BYTES,
@@ -36,4 +41,9 @@ export {
   useUnsavedChanges,
   type SaveStatusState,
 } from './save-status';
+export {
+  MAX_OPENABLE_FACE_COUNT,
+  TOO_HEAVY_REASON,
+  isTooHeavyToOpen,
+} from './scene-weight';
 export { useSceneStorage } from './use-scene-storage';

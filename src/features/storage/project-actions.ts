@@ -3,7 +3,8 @@
  * `.voxstudio` file chosen by the user and opens its scene, `saveProject` downloads the
  * scene being edited as a `.voxstudio` file. Both are handlers to pass to the editor
  * shell as `FileActions`. Also exposes `projectErrorReason`, the French wording of a
- * refused file. The format itself lives in `project-file.ts`.
+ * refused file. The format itself lives in `project-file.ts`, the weight limit of an
+ * opened scene in `scene-weight.ts`.
  */
 import { toast } from '../../components/ui';
 import { editingStore } from '../editing';
@@ -19,6 +20,7 @@ import {
 } from './project-file';
 import { confirmReplacingScene } from './replace-confirmation';
 import { markSavedToFile } from './save-status';
+import { TOO_HEAVY_REASON, isTooHeavyToOpen } from './scene-weight';
 
 /** Media type given to the downloaded project file: its content is JSON. */
 const PROJECT_MEDIA_TYPE = 'application/json';
@@ -63,6 +65,16 @@ function reportRefusedFile(fileName: string, code: ProjectFileErrorCode): void {
 }
 
 /**
+ * Tells the user that the scene of a valid file is too heavy to be displayed, and that
+ * the scene being edited is untouched.
+ */
+function reportTooHeavyFile(fileName: string): void {
+  toast.error(
+    `Ouverture impossible : la scène de « ${fileName} » est trop lourde à afficher (${TOO_HEAVY_REASON}). Ouvrez un fichier dont le modèle compte moins de voxels isolés. La scène en cours n'a pas été modifiée.`,
+  );
+}
+
+/**
  * Lets the user choose a `.voxstudio` file and opens its scene in place of the scene
  * being edited. Ready to be passed to `EditorShell` as the `open` file action.
  *
@@ -71,11 +83,14 @@ function reportRefusedFile(fileName: string, code: ProjectFileErrorCode): void {
  * @throws Error (rejected promise) when the browser cannot read the chosen file; the
  *   shell reports it as an unexpected error.
  * @remarks The file is validated entirely before the scene being edited is replaced: on
- *   any error, a message says why and the current scene is left untouched. When the
- *   current scene has changes not saved in a file, the user is asked to confirm its
- *   replacement and declining leaves it untouched, without a message. On success,
- *   replaces the session of the editing store (undo history included) and shows a
- *   message. Files bigger than `MAX_PROJECT_FILE_BYTES` are refused without being read.
+ *   any error, a message says why and the current scene is left untouched. The same
+ *   goes for a valid file whose scene is too heavy to be displayed (`isTooHeavyToOpen`):
+ *   it is refused before anything is meshed, and neither the current scene nor its
+ *   automatic save changes. When the current scene has changes not saved in a file, the
+ *   user is asked to confirm its replacement and declining leaves it untouched, without
+ *   a message. On success, replaces the session of the editing store (undo history
+ *   included) and shows a message. Files bigger than `MAX_PROJECT_FILE_BYTES` are
+ *   refused without being read.
  */
 export const openProject: FileActionHandler = async () => {
   const file = await pickFile(PROJECT_FILE_EXTENSION);
@@ -88,6 +103,11 @@ export const openProject: FileActionHandler = async () => {
   if (!result.ok) {
     console.warn(`Project file "${file.name}" refused.`, result.error);
     reportRefusedFile(file.name, result.error.code);
+    return;
+  }
+  if (isTooHeavyToOpen(result.scene.grid)) {
+    console.warn(`Project file "${file.name}" refused: its scene is too heavy.`);
+    reportTooHeavyFile(file.name);
     return;
   }
   if (!confirmReplacingScene(file.name)) return;

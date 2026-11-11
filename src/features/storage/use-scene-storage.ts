@@ -15,7 +15,9 @@ import { AUTOSAVE_DISABLED_MESSAGE, startSceneStorage } from './autosave';
  *
  * @returns `false` while the saved scene is being read, `true` once the editor can be
  *   shown: the restored scene is then open in the editing store, or no scene is open
- *   when there was nothing to restore. Reading takes a few milliseconds and is not
+ *   when there was nothing to restore, when the saved scene was left aside (unreadable,
+ *   or too heavy to be displayed) or when the address of the page asks for a reset
+ *   (`?reset`). Reading takes a few milliseconds and is not
  *   expected to fail (see `startSceneStorage`); should the storage fail to start all the
  *   same, the answer is `true` too: the editor is shown and runs unsaved.
  * @remarks Mounting twice in a row (React strict mode) restores once and leaves a

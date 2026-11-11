@@ -6,6 +6,7 @@
 export { exportVox, importVox, voxErrorReason } from './vox-actions';
 export { VOX_FILE_EXTENSION, VOX_VERSION } from './vox-format';
 export {
+  MAX_VOX_CHUNK_COUNT,
   MAX_VOX_FILE_BYTES,
   readVox,
   type VoxReadError,

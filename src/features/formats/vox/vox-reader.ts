@@ -6,7 +6,8 @@
  * Nothing here touches the browser nor the scene being edited.
  *
  * The file is checked entirely before a scene is returned: header, chunk lengths
- * against the file, model size, voxel count, voxel positions and color indexes.
+ * against the file, number of chunks, model size, voxel count against the chunk length
+ * and the model size, voxel positions and color indexes.
  */
 import {
   EMPTY_COLOR,
@@ -42,6 +43,16 @@ import {
  */
 export const MAX_VOX_FILE_BYTES = 2 * MAX_SCENE_SIZE ** 3 * VOXEL_RECORD_BYTES;
 
+/**
+ * Most chunks accepted directly under `MAIN`. A file within the size limit can hold 11
+ * million empty chunks of 12 bytes each, and listing them would freeze the page. A real
+ * file holds about four chunks per model (its size, its voxels and the scene graph nodes
+ * that place it) and a few hundred more for its palette, materials, layers, cameras and
+ * render settings: 65 536 leaves room for some 16 000 models, far more than a scene made
+ * by hand, and keeps the list of chunks within a few megabytes.
+ */
+export const MAX_VOX_CHUNK_COUNT = 65_536;
+
 /** Why a `.vox` file was refused. */
 export type VoxReadErrorCode =
   /** Bigger than {@link MAX_VOX_FILE_BYTES}. */
@@ -52,13 +63,18 @@ export type VoxReadErrorCode =
   | 'TRUNCATED_FILE'
   /** No `MAIN` chunk follows the header. */
   | 'MISSING_MAIN_CHUNK'
+  /** `MAIN` holds more than {@link MAX_VOX_CHUNK_COUNT} chunks. */
+  | 'TOO_MANY_CHUNKS'
   /** A chunk announces a length that does not fit its parent or its kind. */
   | 'INVALID_CHUNK_LENGTH'
   /** The file holds no model: no `SIZE` chunk followed by an `XYZI` chunk. */
   | 'MISSING_MODEL'
   /** An axis of the model size is not within 1 to 256. */
   | 'INVALID_SIZE'
-  /** The announced number of voxels does not match the length of the `XYZI` chunk. */
+  /**
+   * The announced number of voxels does not match the length of the `XYZI` chunk, or is
+   * greater than the number of cells of the model.
+   */
   | 'INVALID_VOXEL_COUNT'
   /** A voxel lies outside the model size. */
   | 'VOXEL_OUT_OF_BOUNDS'
@@ -174,9 +190,11 @@ function locateChunk(
  * Lists the chunks directly under `MAIN`, after checking the file header.
  *
  * @param view - Bytes of the file.
- * @returns The children of `MAIN`, in file order. Their own children are not listed.
- * @throws VoxRefusal when the header is wrong, the file truncated, `MAIN` missing or a
- *   child longer than what `MAIN` announces.
+ * @returns The children of `MAIN`, in file order, at most {@link MAX_VOX_CHUNK_COUNT} of
+ *   them. Their own children are not listed.
+ * @throws VoxRefusal when the header is wrong, the file truncated, `MAIN` missing, a
+ *   child longer than what `MAIN` announces, or the children too many: the walk stops at
+ *   the first chunk past the limit.
  */
 function listMainChildren(view: DataView): ChunkSpan[] {
   const magicBytes = VOX_MAGIC.length;
@@ -197,6 +215,12 @@ function listMainChildren(view: DataView): ChunkSpan[] {
   const end = main.contentStart + main.contentBytes + main.childrenBytes;
   let offset = main.contentStart + main.contentBytes;
   while (offset < end) {
+    if (children.length === MAX_VOX_CHUNK_COUNT) {
+      throw new VoxRefusal(
+        'TOO_MANY_CHUNKS',
+        `"MAIN" holds more than ${String(MAX_VOX_CHUNK_COUNT)} chunks.`,
+      );
+    }
     const child = locateChunk(view, offset, end, 'INVALID_CHUNK_LENGTH');
     children.push(child);
     offset = child.contentStart + child.contentBytes + child.childrenBytes;
@@ -238,15 +262,20 @@ function readModelSize(view: DataView, chunk: ChunkSpan): Vec3 {
 
 /**
  * Reads the number of voxels announced by an `XYZI` chunk and checks it against the
- * length of the chunk.
+ * length of the chunk and the size of the model.
  *
  * @param view - Bytes of the file.
  * @param chunk - The `XYZI` chunk.
- * @returns The number of 4-byte voxel records that follow the count.
+ * @param voxSize - Size of the model, each axis from 1 to 256.
+ * @returns The number of 4-byte voxel records that follow the count, at most the number
+ *   of cells of the model.
  * @throws VoxRefusal `INVALID_CHUNK_LENGTH` when the chunk is too short to hold the
- *   count, `INVALID_VOXEL_COUNT` when the count does not match the content length.
+ *   count, `INVALID_VOXEL_COUNT` when the count does not match the content length or
+ *   exceeds the number of cells of the model: a model has at most one voxel per cell, so
+ *   a longer list only repeats positions, up to 33 million times in a file within the
+ *   size limit.
  */
-function readVoxelCount(view: DataView, chunk: ChunkSpan): number {
+function readVoxelCount(view: DataView, chunk: ChunkSpan, voxSize: Vec3): number {
   if (chunk.contentBytes < VOXEL_COUNT_BYTES) {
     throw new VoxRefusal(
       'INVALID_CHUNK_LENGTH',
@@ -260,6 +289,13 @@ function readVoxelCount(view: DataView, chunk: ChunkSpan): number {
       `Chunk "XYZI" announces ${String(count)} voxels but holds ${String(chunk.contentBytes - VOXEL_COUNT_BYTES)} bytes of records.`,
     );
   }
+  const cellCount = voxSize.x * voxSize.y * voxSize.z;
+  if (count > cellCount) {
+    throw new VoxRefusal(
+      'INVALID_VOXEL_COUNT',
+      `Chunk "XYZI" announces ${String(count)} voxels, more than the ${String(cellCount)} cells of the ${String(voxSize.x)}x${String(voxSize.y)}x${String(voxSize.z)} model.`,
+    );
+  }
   return count;
 }
 
@@ -271,8 +307,10 @@ function readVoxelCount(view: DataView, chunk: ChunkSpan): number {
  * @param chunk - The `XYZI` chunk.
  * @param voxSize - Size of the model in `.vox` axes.
  * @param grid - Empty grid of size `convertSize(voxSize)`.
- * @throws VoxRefusal `VOXEL_OUT_OF_BOUNDS` or `INVALID_COLOR_INDEX` on the first voxel
- *   that breaks a rule; the grid is then partly filled and must be discarded.
+ * @throws VoxRefusal `INVALID_CHUNK_LENGTH` or `INVALID_VOXEL_COUNT` when the voxel
+ *   count is refused (see `readVoxelCount`), before any voxel is copied;
+ *   `VOXEL_OUT_OF_BOUNDS` or `INVALID_COLOR_INDEX` on the first voxel that breaks a
+ *   rule; the grid is then partly filled and must be discarded.
  */
 function fillGrid(
   view: DataView,
@@ -280,7 +318,7 @@ function fillGrid(
   voxSize: Vec3,
   grid: VoxelGrid,
 ): void {
-  const count = readVoxelCount(view, chunk);
+  const count = readVoxelCount(view, chunk, voxSize);
   const recordsStart = chunk.contentStart + VOXEL_COUNT_BYTES;
   for (let index = 0; index < count; index += 1) {
     const offset = recordsStart + index * VOXEL_RECORD_BYTES;

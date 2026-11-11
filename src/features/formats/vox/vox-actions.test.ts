@@ -2,8 +2,9 @@
  * Unit tests of the "Importer .vox" and "Exporter .vox" file actions, with the file
  * picker, the download and the confirmation box replaced by stubs: a valid file
  * replaces the scene and reports its voxels, an invalid one leaves the scene intact
- * with an error message, unsaved changes ask for a confirmation, and the export
- * downloads a file that reads back and warns about the build steps.
+ * with an error message, a valid model too heavy to be displayed is refused the same
+ * way, unsaved changes ask for a confirmation, and the export downloads a file that
+ * reads back and warns about the build steps.
  */
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
@@ -11,6 +12,10 @@ import { clearToasts, toast } from '../../../components/ui';
 import { editingStore } from '../../editing';
 import { createCommand, createScene, setSceneSteps, type Scene } from '../../scene';
 import { downloadFile, pickFile, saveStatusStore } from '../../storage';
+import {
+  HEAVY_CHECKERBOARD_SIZE,
+  createCheckerboardScene,
+} from '../../storage/test-support';
 
 import {
   referenceVoxBytes,
@@ -21,6 +26,7 @@ import {
 } from './test-support';
 import { exportVox, importVox } from './vox-actions';
 import { MAX_VOX_FILE_BYTES, readVox } from './vox-reader';
+import { writeVox } from './vox-writer';
 
 vi.mock('../../storage', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../storage')>()),
@@ -159,6 +165,30 @@ test.each([
     expect(confirm).not.toHaveBeenCalled();
   },
 );
+
+test('a valid model too heavy to be displayed is refused and the scene stays intact', async () => {
+  // Regression: such a file used to be opened, and meshing it froze or crashed the tab.
+  const current = openEditedScene();
+  const confirm = answerConfirmation(true);
+  const written = writeVox(createCheckerboardScene(HEAVY_CHECKERBOARD_SIZE));
+  if (!written.ok) throw new Error('The heavy model could not be written.');
+  chooseFile(written.data, 'damier.vox');
+  const statusBefore = saveStatusStore.getState();
+
+  await importVox({ scene: current, engine: null });
+
+  expect(openScene()).toBe(current);
+  expect(current.grid.voxelCount).toBe(1);
+  expect(editingStore.getState().canUndo).toBe(true);
+  // Nothing to save again: the automatic save keeps the scene being edited.
+  expect(saveStatusStore.getState()).toBe(statusBefore);
+  expect(toast.error).toHaveBeenCalledTimes(1);
+  expect(toast.error).toHaveBeenCalledWith(
+    "Import impossible : le modèle de « damier.vox » est trop lourd à afficher (plus de 2,4 millions de faces visibles). Simplifiez-le dans MagicaVoxel, par exemple en réduisant le nombre de voxels isolés, puis réimportez-le. La scène en cours n'a pas été modifiée.",
+  );
+  expect(toast.success).not.toHaveBeenCalled();
+  expect(confirm).not.toHaveBeenCalled();
+});
 
 test('a file over the size limit is refused without being read', async () => {
   const current = openEditedScene();
