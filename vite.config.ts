@@ -97,6 +97,11 @@ export default defineConfig(({ mode }) => {
           // The plugin lists the manifest itself; the service worker files never are.
           globPatterns: ['**/*'],
           globIgnores: ['manifest.webmanifest'],
+          // The cached file answers whatever the query string of the address: the app
+          // reads none, and a shared link (".../?ref=portfolio") must open offline like
+          // the bare address. By default only `utm_*` and `fbclid` are ignored, and any
+          // other parameter sends the request to the network.
+          ignoreURLParametersMatching: [/.*/],
           // The app has a single page, cached as such. Without fallback, any other
           // address under the base path (a documentation site in `docs/`, later) is
           // left to the network instead of being answered with the editor.

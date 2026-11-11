@@ -1,8 +1,8 @@
 /**
  * End-to-end tests of F10 on the production build, with the service worker allowed (the
  * other test files run with service workers blocked): the application is cached on first
- * load and reopens without network on the last scene, every file of the build is fetched
- * from under the base path, a new version waits until the user accepts it, and the editor
+ * load and reopens without network on the last scene, whatever the query string of the
+ * address, every file of the build is fetched from under the base path, a new version waits until the user accepts it, and the editor
  * still works when the browser offers no storage.
  *
  * This file runs in two Playwright projects (see `playwright.config.ts`): against the
@@ -297,6 +297,38 @@ test('the application is cached on first load and reopens offline with the last 
   await expectFooter(page, 'Étape 2 / 2 · 3 voxels');
   // Said once: the message does not come back on later visits.
   await expect(message(page, 'status', OFFLINE_READY)).toHaveCount(0);
+});
+
+test('an address with a query string, as in a shared link, reopens offline with the last scene', async ({
+  page,
+  context,
+}) => {
+  const canvas = await openApplication(page, './?ref=portfolio');
+  await buildTwoSteps(page, canvas);
+  await autosavedVoxels(page, 2);
+  await cacheReady(page);
+
+  await cutNetwork(context, page);
+  const failed: string[] = [];
+  const fromNetwork: string[] = [];
+  context.on('requestfailed', (request) => failed.push(request.url()));
+  context.on('response', (response) => {
+    if (!response.fromServiceWorker()) fromNetwork.push(response.url());
+  });
+
+  // The tab opened from the link is reloaded, then the entry file is asked by name with
+  // other parameters, and a fragment: the cached page answers each of them.
+  await page.reload();
+  await drawnCanvas(page);
+  await expectFooter(page, 'Étape 2 / 2 · 2 voxels');
+  expect(new URL(page.url()).search).toBe('?ref=portfolio');
+  for (const address of ['./index.html?x=1', './?ref=portfolio&lang=fr#top']) {
+    await page.goto(address);
+    await drawnCanvas(page);
+    await expectFooter(page, 'Étape 2 / 2 · 2 voxels');
+  }
+  expect(failed).toEqual([]);
+  expect(fromNetwork).toEqual([]);
 });
 
 test('every file of the build is fetched from under the base path, without failure', async ({

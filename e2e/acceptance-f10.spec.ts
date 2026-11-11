@@ -535,12 +535,10 @@ test('F10.6b offline, a reload of the address with a query string (a shared link
   page,
   context,
 }) => {
-  // Known bug B-F10-2: the precache matches the address without its query string only
-  // (the service worker ignores just the `utm_*` and `fbclid` parameters), so an address
-  // such as ".../?ref=portfolio" is sent to the network and the browser shows its
-  // "no internet" page. Expected failure until every query string is ignored when the
-  // precache is searched (`ignoreURLParametersMatching` in the service worker options).
-  test.fail(true, 'an address with a query string is not served from the cache');
+  // Regression test of B-F10-2: the service worker used to ignore only the `utm_*` and
+  // `fbclid` parameters when it searched the precache, so an address such as
+  // ".../?ref=portfolio" was sent to the network and the browser showed its
+  // "no internet" page.
   const site = SITES[1];
   if (site === undefined) throw new Error('No sub-path site.');
   await page.goto(`${site.url}?ref=portfolio`);
