@@ -1,6 +1,7 @@
 /**
- * Behavior tests of the generic components: disabled and loading buttons, tooltips,
- * number field keys, menu keyboard navigation, field errors and drop-down list.
+ * Behavior tests of the generic components: disabled and loading buttons, tooltips, the
+ * on/off switch, number field keys, menu keyboard navigation, field errors and drop-down
+ * list.
  */
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
@@ -10,6 +11,7 @@ import { Button } from './Button';
 import { NumberField, TextField } from './Field';
 import { MenuButton } from './Menu';
 import { Select } from './Select';
+import { Toggle } from './Toggle';
 import { ToolButton } from './ToolButton';
 
 describe('Button', () => {
@@ -119,6 +121,89 @@ describe('ToolButton', () => {
     expect(button).toHaveAttribute('aria-controls', 'axes');
     expect(button).toHaveAttribute('data-selected', 'true');
     expect(button).toHaveTextContent('X Z');
+  });
+});
+
+/** Switch holding its own state, as a parent would. */
+function PreviewSwitch() {
+  const [checked, setChecked] = useState(false);
+  return <Toggle label="Aperçu maquette" checked={checked} onChange={setChecked} />;
+}
+
+describe('Toggle', () => {
+  test('is announced as a switch with its state, and flips on click', () => {
+    render(<PreviewSwitch />);
+    const toggle = screen.getByRole('switch', { name: 'Aperçu maquette' });
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    // A native button: reachable with Tab, activated with Space and Enter by the browser.
+    expect(toggle.tagName).toBe('BUTTON');
+    expect(toggle).toHaveAttribute('type', 'button');
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+  });
+
+  test('asks for the opposite of its state and leaves the state to its parent', () => {
+    const onChange = vi.fn();
+    render(<Toggle label="Aperçu maquette" checked onChange={onChange} />);
+    const toggle = screen.getByRole('switch', { name: 'Aperçu maquette' });
+
+    fireEvent.click(toggle);
+
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(false);
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+  });
+
+  test('stays focusable when disabled, ignores clicks and tells why', () => {
+    const onChange = vi.fn();
+    render(
+      <Toggle
+        label="Aperçu maquette"
+        checked={false}
+        disabled
+        disabledReason="Indisponible sur cette carte graphique"
+        onChange={onChange}
+      />,
+    );
+    const toggle = screen.getByRole('switch', { name: 'Aperçu maquette' });
+    fireEvent.click(toggle);
+
+    expect(onChange).not.toHaveBeenCalled();
+    expect(toggle).toHaveAttribute('aria-disabled', 'true');
+    expect(toggle).not.toBeDisabled();
+    expect(toggle).toHaveAccessibleDescription('Indisponible sur cette carte graphique');
+  });
+
+  test('keeps a hidden label as its accessible name and shows it in the tooltip on hover', () => {
+    vi.useFakeTimers();
+    render(
+      <Toggle
+        label="Aperçu maquette"
+        checked={false}
+        labelVisibility="hidden"
+        onChange={vi.fn()}
+      />,
+    );
+    const toggle = screen.getByRole('switch', { name: 'Aperçu maquette' });
+    const tooltip = screen.getByRole('tooltip', { hidden: true });
+    expect(toggle).toHaveAccessibleDescription('Aperçu maquette');
+    expect(tooltip).toHaveAttribute('data-visible', 'false');
+
+    fireEvent.pointerEnter(toggle);
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(tooltip).toHaveAttribute('data-visible', 'true');
+    vi.useRealTimers();
+  });
+
+  test('has no tooltip when its label is visible and it gives no reason', () => {
+    render(<PreviewSwitch />);
+    expect(screen.queryByRole('tooltip', { hidden: true })).toBeNull();
+    expect(screen.getByRole('switch')).not.toHaveAttribute('aria-describedby');
   });
 });
 

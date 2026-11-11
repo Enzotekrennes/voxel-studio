@@ -1,8 +1,9 @@
 /**
  * Component tests of the editor shell, with the 3D view replaced by a stub (the test DOM
  * has no WebGL): first scene, tools, palette, "Nouvelle scène" dialog, undo/redo
- * buttons, scene name and save status, shortcut help, file-action extension point,
- * narrow-window message, and the step timeline with the editing lock it drives.
+ * buttons, scene name and save status, the switch of the maquette preview, shortcut
+ * help, file-action extension point, narrow-window message, and the step timeline with
+ * the editing lock it drives.
  */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -13,6 +14,12 @@ import { createCommand, type Scene } from '../scene';
 import { EDIT_LOCK_PLAYBACK, stepsStore } from '../steps';
 import { markSavedToFile } from '../storage';
 import type { ViewportEngine, ViewportProps } from '../viewport';
+import {
+  renderModeStore,
+  type MaquetteAvailability,
+  type MaquetteUnavailableReason,
+  type RenderMode,
+} from '../viewport/maquette';
 
 import { EditorShell } from './EditorShell';
 import type { FileActionContext } from './file-actions';
@@ -25,6 +32,10 @@ const engineCalls = vi.hoisted(() => ({
   mounts: 0,
   maxVisibleStep: 0,
   symmetryPlanes: null as { x: boolean; y: boolean; z: boolean } | null,
+  /** Render modes the stub engines were asked to show, oldest first. */
+  renderModes: [] as string[],
+  /** Why the stub engines cannot show the maquette preview; `null` when they can. */
+  maquetteFailure: null as string | null,
 }));
 
 vi.mock('../viewport', async (importOriginal) => {
@@ -34,9 +45,25 @@ vi.mock('../viewport', async (importOriginal) => {
   function StubViewport({ scene, onEngineChange }: ViewportProps) {
     useEffect(() => {
       engineCalls.mounts += 1;
+      let availability: MaquetteAvailability = { available: true };
       const engine = {
         scene,
         canvas: document.createElement('canvas'),
+        // As the real engine: it finds out that the preview cannot run when asked for it.
+        get maquetteAvailability() {
+          return availability;
+        },
+        setRenderMode: (mode: RenderMode): RenderMode => {
+          engineCalls.renderModes.push(mode);
+          if (mode === 'maquette' && engineCalls.maquetteFailure !== null) {
+            availability = {
+              available: false,
+              reason: engineCalls.maquetteFailure as MaquetteUnavailableReason,
+            };
+            return 'edit';
+          }
+          return mode;
+        },
         pointerRay: () => null,
         setCursor: () => undefined,
         setSymmetryPlanes: (axes: { x: boolean; y: boolean; z: boolean }) => {
@@ -97,6 +124,9 @@ beforeEach(() => {
   engineCalls.mounts = 0;
   engineCalls.maxVisibleStep = 0;
   engineCalls.symmetryPlanes = null;
+  engineCalls.renderModes = [];
+  engineCalls.maquetteFailure = null;
+  renderModeStore.setState({ mode: 'edit', availability: { available: true } });
   for (const axis of ['x', 'y', 'z'] as const) {
     editingStore.getState().setSymmetryAxis(axis, false);
   }
@@ -665,6 +695,90 @@ describe('top bar', () => {
       '« Capture PNG » a échoué de façon inattendue.',
     );
     consoleError.mockRestore();
+  });
+
+  test('offers the maquette preview as a switch, off at start, and shows the viewport in the mode chosen', () => {
+    render(<EditorShell />);
+    const preview = screen.getByRole('switch', { name: 'Aperçu maquette' });
+    expect(preview).toHaveAttribute('aria-checked', 'false');
+    expect(preview).not.toHaveAttribute('aria-disabled');
+    expect(engineCalls.renderModes).toEqual(['edit']);
+
+    // A native button turns Space and Enter into a click.
+    fireEvent.click(preview);
+    expect(preview).toHaveAttribute('aria-checked', 'true');
+    expect(engineCalls.renderModes).toEqual(['edit', 'maquette']);
+    // Editing goes on in the preview: no tool is disabled.
+    expect(screen.getByRole('button', { name: 'Ajouter' })).not.toHaveAttribute(
+      'aria-disabled',
+    );
+
+    fireEvent.click(preview);
+    expect(preview).toHaveAttribute('aria-checked', 'false');
+    expect(engineCalls.renderModes).toEqual(['edit', 'maquette', 'edit']);
+  });
+
+  test('sits between the history buttons and Capture PNG, before the shortcut help', () => {
+    render(<EditorShell />);
+    const names = within(screen.getByRole('banner'))
+      .getAllByRole('button')
+      .concat(screen.getAllByRole('switch'))
+      .sort((a, b) =>
+        a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
+      )
+      .map((control) => control.textContent);
+
+    expect(names.slice(-5)).toEqual([
+      'Annuler',
+      'Rétablir',
+      'Aperçu maquette',
+      'Capture PNG',
+      'Raccourcis',
+    ]);
+  });
+
+  test('keeps the preview for the next scene: its viewport opens in the mode chosen', () => {
+    render(<EditorShell />);
+    fireEvent.click(screen.getByRole('switch', { name: 'Aperçu maquette' }));
+    engineCalls.renderModes = [];
+
+    fireEvent.click(screen.getByRole('button', { name: 'Nouveau' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Créer la scène' }));
+
+    expect(engineCalls.renderModes).toEqual(['maquette']);
+    expect(screen.getByRole('switch', { name: 'Aperçu maquette' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+  });
+
+  test('when the preview cannot start, says so once, turns the switch off and disables it with the reason', () => {
+    engineCalls.maquetteFailure = 'float-render-target-unsupported';
+    render(<EditorShell />);
+    const preview = screen.getByRole('switch', { name: 'Aperçu maquette' });
+
+    fireEvent.click(preview);
+
+    expect(preview).toHaveAttribute('aria-checked', 'false');
+    expect(preview).toHaveAttribute('aria-disabled', 'true');
+    expect(preview).toHaveAccessibleDescription(
+      'Aperçu maquette · Indisponible : cette carte graphique ou ce navigateur ne gère pas le rendu en haute précision',
+    );
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Aperçu maquette indisponible : cette carte graphique ou ce navigateur ne gère pas le rendu en haute précision. Le mode édition reste utilisable.',
+    );
+    // The viewport was asked for the preview once, then left in the editing view.
+    expect(engineCalls.renderModes).toEqual(['edit', 'maquette', 'edit']);
+
+    fireEvent.click(preview);
+    expect(engineCalls.renderModes).toHaveLength(3);
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+    // Editing is untouched.
+    expect(screen.getByRole('button', { name: 'Ajouter' })).not.toHaveAttribute(
+      'aria-disabled',
+    );
+    layVoxel(0, 0);
+    expect(openScene().grid.getVoxel(0, 0, 0).color).toBe(5);
   });
 
   test('opens the shortcut help with "?" and closes it with Fermer', () => {

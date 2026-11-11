@@ -1,7 +1,9 @@
 /**
  * Public API of the viewport: the React mount point, the rendering engine with its
  * pointer ray, hover cursor and mirror plane types, the chunk mesher, the keyboard camera
- * moves and the WebGL 2 check. Other features import from here only.
+ * moves and the WebGL 2 check. Other features import from here, and from
+ * `./maquette` for the render mode (editing view or maquette preview) and the PNG
+ * capture.
  */
 export { NO_OCCLUDER_STEP, meshChunk, type ChunkMeshData } from './chunk-mesher';
 export {

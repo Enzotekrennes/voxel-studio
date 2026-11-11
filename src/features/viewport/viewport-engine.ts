@@ -1,11 +1,15 @@
 /**
- * Rendering engine of the editing view: owns the WebGL renderer, the orbit camera, the
- * stage and one mesh per voxel chunk, and keeps those meshes in step with the grid.
+ * Rendering engine of the viewport: owns the WebGL renderer, the orbit camera, the stage
+ * and one mesh per voxel chunk, keeps those meshes in step with the grid, and draws them
+ * in one of two render modes, the editing view or the maquette preview. It also captures
+ * the viewport as a PNG image.
  * Exposes the `ViewportEngine` class. It is imperative on purpose and knows nothing about
  * React; `Viewport.tsx` mounts it in a canvas. It converts a pointer position into a ray
  * and draws the hover cursor and the mirror planes it is given, but picking voxels,
- * editing tools and the symmetry setting are not handled here: see the editing feature. It applies the step threshold it is given, but
- * step rules and replay live in the steps feature.
+ * editing tools and the symmetry setting are not handled here: see the editing feature.
+ * It applies the step threshold it is given, but step rules and replay live in the steps
+ * feature. The passes of the maquette preview live in `maquette/`; which mode the user
+ * chose is kept by `maquette/render-mode-store.ts`.
  */
 import {
   AgXToneMapping,
@@ -14,8 +18,10 @@ import {
   MOUSE,
   MathUtils,
   Mesh,
+  PCFShadowMap,
   PerspectiveCamera,
   Scene as RenderScene,
+  Vector2,
   WebGLRenderer,
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -24,6 +30,24 @@ import type { ChunkCoord, Scene } from '../scene';
 
 import { meshChunk } from './chunk-mesher';
 import { applyCameraMove, matchCameraKey } from './keyboard-camera';
+import { addBevel } from './maquette/bevel';
+import {
+  computeCaptureSize,
+  type CaptureScale,
+  type ImageSize,
+} from './maquette/capture-size';
+import {
+  createMaquettePipeline,
+  type MaquettePipeline,
+} from './maquette/maquette-pipeline';
+import {
+  MAQUETTE_AVAILABLE,
+  probeMaquetteSupport,
+  readMaquetteCapabilities,
+  type MaquetteAvailability,
+} from './maquette/maquette-support';
+import { snapshotCanvasAsPng, type PngCapture } from './maquette/png-capture';
+import type { RenderMode } from './maquette/render-mode-store';
 import { pointerRay, type PointerRay } from './pointer-ray';
 import {
   CAMERA_FOV_DEGREES,
@@ -35,10 +59,18 @@ import {
   CAMERA_START_DISTANCE_FACTOR,
   CAMERA_START_ELEVATION_DEGREES,
   CAMERA_TARGET_HEIGHT_FACTOR,
+  CAPTURE_MAX_PIXELS,
   MAX_PIXEL_RATIO,
   TABLE_SIZE_FACTOR,
   TONE_MAPPING_EXPOSURE,
 } from './render-config';
+import {
+  GUIDE_LAYER,
+  MODEL_LAYER,
+  OVERLAY_LAYER,
+  setLayer,
+  showLayers,
+} from './render-layers';
 import { readSceneColors } from './scene-colors';
 import { createStage, type Stage } from './stage';
 import {
@@ -54,16 +86,35 @@ import {
 import {
   OCCLUDER_STEPS_ATTRIBUTE,
   STEP_ATTRIBUTE,
+  createVoxelDepthMaterial,
   createVoxelMaterial,
   type VoxelMaterial,
 } from './voxel-material';
+
+/** Layers drawn by the editing view on screen: everything. */
+const EDIT_VIEW_LAYERS: readonly number[] = [MODEL_LAYER, GUIDE_LAYER, OVERLAY_LAYER];
+
+/** Layers of a captured image, and of the image the maquette preview works on. */
+const MODEL_LAYERS: readonly number[] = [MODEL_LAYER];
+
+/** Layers drawn over the maquette preview on screen. */
+const OVERLAY_LAYERS: readonly number[] = [OVERLAY_LAYER];
 
 /**
  * Draws a scene in a canvas and lets the user orbit around it.
  *
  * Rendering is on demand: a frame is drawn only after something changed (camera move,
- * chunk update, step threshold, resize). The scene is static most of the time, so a
- * continuous loop would redraw identical frames and keep the GPU busy for nothing.
+ * chunk update, step threshold, render mode, resize). The scene is static most of the
+ * time, so a continuous loop would redraw identical frames and keep the GPU busy for
+ * nothing.
+ *
+ * Two render modes show the same scene with the same camera, and editing works in both:
+ * - `edit` (at start): flat lighting, grid and axis lines, one draw into the canvas.
+ * - `maquette`: the model on its table with the soft shadows of the key light, screen
+ *   space ambient occlusion and beveled voxels, without grid nor axes; the hover cursor
+ *   and the mirror planes are drawn over it. Its passes are created the first time it is
+ *   asked for. On a graphics card that cannot run it, the engine stays in the editing
+ *   view and says why (see {@link ViewportEngine.maquetteAvailability}).
  *
  * Mouse: right drag orbits, middle drag (or Shift + right drag) pans, the wheel zooms.
  * The left button is left free for the editing tools.
@@ -85,12 +136,36 @@ export class ViewportEngine {
   private readonly cursor: VoxelCursor;
   private readonly symmetryPlanes: SymmetryPlanes;
   private readonly voxelMaterial: VoxelMaterial = createVoxelMaterial();
+  /** Voxel material of the maquette preview: beveled, hiding the same steps. */
+  private readonly maquetteMaterial: VoxelMaterial = createVoxelMaterial({
+    maxVisibleStep: this.voxelMaterial.maxVisibleStep,
+    extendShader: addBevel,
+    variant: 'maquette',
+  });
+  /** What the chunks are drawn with into the shadow map: hides the same steps too. */
+  private readonly shadowMaterial = createVoxelDepthMaterial(
+    this.voxelMaterial.maxVisibleStep,
+  );
   private readonly chunkMeshes = new Map<string, Mesh>();
+  private readonly bufferSize = new Vector2();
+  /** Passes of the maquette preview, once it was asked for and could start. */
+  private pipeline: MaquettePipeline | null = null;
+  private availability: MaquetteAvailability = MAQUETTE_AVAILABLE;
+  /** Mode shown on screen. */
+  private mode: RenderMode = 'edit';
+  /**
+   * Rendering the objects of the scene are set up for: `mode`, except while an image is
+   * captured in the other one.
+   */
+  private rendering: RenderMode = 'edit';
+  /** Whether the voxels or the threshold changed since the shadow map was drawn. */
+  private shadowsOutdated = true;
   private frameRequest: number | null = null;
   private disposed = false;
 
   /**
-   * Creates the engine, meshes every chunk of the scene and draws a first frame.
+   * Creates the engine, meshes every chunk of the scene and draws a first frame, in the
+   * editing view.
    *
    * @param canvas - Canvas to draw into. Its CSS size is left to the page; call
    *   {@link ViewportEngine.resize} with its displayed size.
@@ -109,14 +184,21 @@ export class ViewportEngine {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
     this.renderer.toneMapping = AgXToneMapping;
     this.renderer.toneMappingExposure = TONE_MAPPING_EXPOSURE;
+    // Percentage-closer filtering: the soft shadow edges of the preview. The shadow map
+    // is only drawn in the maquette preview, and only when the model changed: the light
+    // does not move, so orbiting reuses it.
+    this.renderer.shadowMap.type = PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
 
     const colors = readSceneColors();
     this.stage = createStage(size, colors);
     this.renderScene.background = this.stage.backdrop;
     this.renderScene.add(this.stage.group);
     this.cursor = createVoxelCursor(colors);
+    setLayer(this.cursor.object, OVERLAY_LAYER);
     this.renderScene.add(this.cursor.object);
     this.symmetryPlanes = createSymmetryPlanes(size, colors);
+    setLayer(this.symmetryPlanes.object, OVERLAY_LAYER);
     this.renderScene.add(this.symmetryPlanes.object);
 
     this.camera = new PerspectiveCamera(
@@ -151,18 +233,127 @@ export class ViewportEngine {
     this.rebuildAllChunks();
   }
 
+  /** Render mode shown on screen; `edit` at start. */
+  get renderMode(): RenderMode {
+    return this.mode;
+  }
+
+  /**
+   * Whether the maquette preview can run on this viewport, with the reason when it
+   * cannot. Nothing is probed before the preview is first asked for, by
+   * {@link ViewportEngine.setRenderMode} or by a capture: until then the answer is
+   * "available". Once unavailable, it stays so for the life of the engine.
+   */
+  get maquetteAvailability(): MaquetteAvailability {
+    return this.availability;
+  }
+
+  /**
+   * Shows the scene in a render mode. The camera, the step threshold, the cursor and the
+   * mirror planes are kept.
+   *
+   * The first request for the maquette preview creates its passes and draws a first
+   * image to check them, which can take a moment. When the graphics card lacks a
+   * capability the preview needs, or when that first image fails, the engine stays in
+   * the editing view and {@link ViewportEngine.maquetteAvailability} tells why; the
+   * failure is logged, never thrown.
+   *
+   * @param mode - Mode to show.
+   * @returns The mode shown after the call: `edit` when the maquette preview was asked
+   *   for and cannot run.
+   * @remarks Schedules a frame.
+   */
+  setRenderMode(mode: RenderMode): RenderMode {
+    if (this.disposed) return this.mode;
+    const granted: RenderMode =
+      mode === 'maquette' && !this.startMaquette() ? 'edit' : mode;
+    if (granted !== this.mode) {
+      this.mode = granted;
+      this.applyRendering(granted);
+    }
+    // Also after a failed start: its test image must not stay in the canvas.
+    this.requestRender();
+    return this.mode;
+  }
+
+  /**
+   * Captures the scene as a PNG image, rendered as the maquette preview whatever the
+   * mode shown, from the current camera, at the current step threshold, without grid,
+   * axes, hover cursor, tool preview nor mirror planes. When the maquette preview cannot
+   * run, the image is the editing view, without those either.
+   *
+   * @param scale - Size of the image relative to the pixels of the viewport: 1 (the
+   *   default) or 2. The size is reduced, proportions kept, when it exceeds what the
+   *   graphics card draws or `CAPTURE_MAX_PIXELS`.
+   * @returns The PNG file with its size and how it was rendered.
+   * @throws Error (rejected promise) when the engine is disposed, when the canvas has no
+   *   pixel, or when the browser cannot provide or encode an image of that size.
+   * @remarks The image is drawn into the canvas, at the size of the capture, and the
+   *   frame of the screen is drawn again before the browser shows anything: the mode
+   *   shown, the camera and the size of the canvas are the same after the call. The
+   *   first capture may have to start the maquette preview (see
+   *   {@link ViewportEngine.setRenderMode}).
+   */
+  async capturePng(scale: CaptureScale = 1): Promise<PngCapture> {
+    if (this.disposed) {
+      throw new Error('Cannot capture the viewport: its engine is disposed.');
+    }
+    const { renderer, camera } = this;
+    const rendering: RenderMode = this.startMaquette() ? 'maquette' : 'edit';
+    const screen = this.readBufferSize();
+    const size = computeCaptureSize(screen, scale, this.readCaptureLimits());
+    const resized = size.width !== screen.width || size.height !== screen.height;
+    const cssSize = renderer.getSize(new Vector2());
+    const pixelRatio = renderer.getPixelRatio();
+    const { aspect } = camera;
+
+    let snapshot: Promise<Blob>;
+    try {
+      if (rendering !== this.rendering) this.applyRendering(rendering);
+      if (resized) {
+        this.setBufferSize(size.width, size.height, 1);
+        const gl = renderer.getContext();
+        if (
+          gl.drawingBufferWidth !== size.width ||
+          gl.drawingBufferHeight !== size.height
+        ) {
+          throw new Error(
+            `The browser did not provide a ${String(size.width)} × ${String(size.height)} drawing buffer for the capture (got ${String(gl.drawingBufferWidth)} × ${String(gl.drawingBufferHeight)}).`,
+          );
+        }
+        // A reduced size may differ from the proportions of the viewport by a pixel.
+        camera.aspect = size.width / size.height;
+        camera.updateProjectionMatrix();
+      }
+      this.drawFrame(false);
+      snapshot = snapshotCanvasAsPng(this.canvas);
+    } finally {
+      // Back to what the screen shows, in the same task: the capture is never displayed.
+      if (resized) {
+        this.setBufferSize(cssSize.x, cssSize.y, pixelRatio);
+        camera.aspect = aspect;
+        camera.updateProjectionMatrix();
+      }
+      if (this.rendering !== this.mode) this.applyRendering(this.mode);
+      this.drawFrame(true);
+    }
+    return { blob: await snapshot, width: size.width, height: size.height, rendering };
+  }
+
   /**
    * Meshes again the chunks modified since the last call, and only those, then
    * acknowledges them on the grid. Call it after voxels were written.
    *
    * @remarks Replaces the geometry of each modified chunk (the previous one is released)
-   *   and schedules a frame when at least one chunk changed.
+   *   and schedules a frame when at least one chunk changed; in the maquette preview,
+   *   that frame draws the shadows again.
    */
   syncChunks(): void {
     const dirty = this.scene.grid.listDirtyChunks();
     if (dirty.length === 0) return;
     for (const coord of dirty) this.remeshChunk(coord);
     this.scene.grid.acknowledgeDirtyChunks(dirty);
+    this.shadowsOutdated = true;
     this.requestRender();
   }
 
@@ -183,12 +374,15 @@ export class ViewportEngine {
       }
     }
     grid.acknowledgeDirtyChunks(grid.listDirtyChunks());
+    this.shadowsOutdated = true;
     this.requestRender();
   }
 
   /**
    * Sets the step threshold of the replay: voxels of a later step are hidden, and no
-   * longer shade their neighbors, without meshing anything again.
+   * longer shade their neighbors, without meshing anything again. In the maquette
+   * preview they cast no shadow and occlude nothing either: every draw of the chunks
+   * reads this threshold.
    *
    * @param step - Last visible build step. 0 hides every voxel; `ALL_STEPS_VISIBLE` (the
    *   default) shows them all.
@@ -196,6 +390,7 @@ export class ViewportEngine {
    */
   setMaxVisibleStep(step: number): void {
     this.voxelMaterial.maxVisibleStep.value = step;
+    this.shadowsOutdated = true;
     this.requestRender();
   }
 
@@ -230,7 +425,7 @@ export class ViewportEngine {
 
   /**
    * Shows the hover cursor on a cell or a block of cells, with its mirror images, or
-   * hides it.
+   * hides it. Drawn in both render modes, never in a capture.
    *
    * @param appearance - Cells and look of the cursor; `null` hides it.
    * @remarks Schedules a frame.
@@ -243,7 +438,7 @@ export class ViewportEngine {
 
   /**
    * Shows the mirror planes of the given axes at the center of the grid and hides the
-   * others. All hidden by default.
+   * others. All hidden by default. Drawn in both render modes, never in a capture.
    *
    * @param axes - Axes whose mirror plane is visible.
    * @remarks Schedules a frame.
@@ -262,8 +457,7 @@ export class ViewportEngine {
    */
   resize(width: number, height: number): void {
     if (width <= 0 || height <= 0) return;
-    // The page lays the canvas out; the renderer must not write its CSS size.
-    this.renderer.setSize(width, height, false);
+    this.setBufferSize(width, height, this.renderer.getPixelRatio());
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.requestRender();
@@ -277,15 +471,16 @@ export class ViewportEngine {
     if (this.disposed || this.frameRequest !== null) return;
     this.frameRequest = requestAnimationFrame(() => {
       this.frameRequest = null;
-      this.renderer.render(this.renderScene, this.camera);
+      this.drawFrame(true);
     });
   };
 
   /**
    * Stops rendering and releases everything the engine created: pending frame, camera
-   * listeners on the canvas, chunk geometries, materials, textures and the renderer's
-   * GPU resources. The canvas itself and its WebGL context are left to the page, so a
-   * new engine can be created on the same canvas. The engine must not be used afterwards.
+   * listeners on the canvas, chunk geometries, materials, textures, the passes of the
+   * maquette preview and the renderer's GPU resources. The canvas itself and its WebGL
+   * context are left to the page, so a new engine can be created on the same canvas. The
+   * engine must not be used afterwards.
    */
   dispose(): void {
     if (this.disposed) return;
@@ -298,6 +493,10 @@ export class ViewportEngine {
     for (const mesh of this.chunkMeshes.values()) mesh.geometry.dispose();
     this.chunkMeshes.clear();
     this.voxelMaterial.material.dispose();
+    this.maquetteMaterial.material.dispose();
+    this.shadowMaterial.dispose();
+    this.pipeline?.dispose();
+    this.pipeline = null;
     this.stage.dispose();
     this.cursor.dispose();
     this.symmetryPlanes.dispose();
@@ -321,6 +520,130 @@ export class ViewportEngine {
     // Aims the camera at the target again and notifies the camera listeners.
     this.controls.update();
   };
+
+  /**
+   * Draws one frame now, in the rendering the objects of the scene are set up for.
+   *
+   * @param overlays - Whether to draw what only helps editing: the guides (editing view)
+   *   and the overlays. `false` for a captured image.
+   */
+  private drawFrame(overlays: boolean): void {
+    const { renderer, renderScene, camera } = this;
+    if (this.rendering === 'edit' || this.pipeline === null) {
+      showLayers(camera, overlays ? EDIT_VIEW_LAYERS : MODEL_LAYERS);
+      renderer.render(renderScene, camera);
+      return;
+    }
+
+    if (this.shadowsOutdated) {
+      renderer.shadowMap.needsUpdate = true;
+      this.shadowsOutdated = false;
+    }
+    showLayers(camera, MODEL_LAYERS);
+    this.pipeline.render();
+    if (!overlays) return;
+    // Over the image of the pipeline, tested against the depth it left in the canvas.
+    showLayers(camera, OVERLAY_LAYERS);
+    renderer.autoClear = false;
+    renderer.render(renderScene, camera);
+    renderer.autoClear = true;
+  }
+
+  /**
+   * Sets the objects of the scene up for a rendering: material of the chunk meshes,
+   * shadows, depth of the table and backdrop. Draws nothing.
+   */
+  private applyRendering(rendering: RenderMode): void {
+    const maquette = rendering === 'maquette';
+    const { material } = maquette ? this.maquetteMaterial : this.voxelMaterial;
+    for (const mesh of this.chunkMeshes.values()) mesh.material = material;
+    this.stage.setMaquetteRendering(maquette);
+    this.renderer.shadowMap.enabled = maquette;
+    // In the preview, the pipeline lays the backdrop behind the model itself.
+    this.renderScene.background = maquette ? null : this.stage.backdrop;
+    // Voxels may have changed while the shadows were not drawn.
+    this.shadowsOutdated = true;
+    this.rendering = rendering;
+  }
+
+  /**
+   * Makes sure the passes of the maquette preview exist, creating and checking them on
+   * first use. The objects of the scene are left as they were.
+   *
+   * @returns `true` when the preview can be drawn. `false` when it cannot run on this
+   *   graphics card: the reason is then in `availability`, and the failure was logged.
+   */
+  private startMaquette(): boolean {
+    if (this.pipeline !== null) return true;
+    if (!this.availability.available) return false;
+    const support = probeMaquetteSupport(readMaquetteCapabilities(this.renderer));
+    if (!support.available) {
+      this.availability = support;
+      return false;
+    }
+
+    const shown = this.rendering;
+    try {
+      const size = this.readBufferSize();
+      this.pipeline = createMaquettePipeline({
+        renderer: this.renderer,
+        scene: this.renderScene,
+        camera: this.camera,
+        backdrop: this.stage.backdrop,
+        width: size.width,
+        height: size.height,
+      });
+      this.applyRendering('maquette');
+      this.pipeline.checkFirstImage(() => {
+        this.drawFrame(false);
+      });
+      return true;
+    } catch (error) {
+      console.error(
+        'The maquette preview could not start; the viewport stays in the editing view.',
+        error,
+      );
+      this.pipeline?.dispose();
+      this.pipeline = null;
+      this.availability = { available: false, reason: 'initialization-failed' };
+      return false;
+    } finally {
+      this.applyRendering(shown);
+    }
+  }
+
+  /** Reads the size of the drawing buffer of the canvas, in pixels. */
+  private readBufferSize(): ImageSize {
+    const { x, y } = this.renderer.getDrawingBufferSize(this.bufferSize);
+    return { width: x, height: y };
+  }
+
+  /**
+   * Sizes the drawing buffer of the canvas, and the passes of the maquette preview with
+   * it. The page lays the canvas out: its CSS size is never written.
+   *
+   * @param width - Width in CSS pixels.
+   * @param height - Height in CSS pixels.
+   * @param pixelRatio - Number of pixels of the buffer per CSS pixel.
+   */
+  private setBufferSize(width: number, height: number, pixelRatio: number): void {
+    this.renderer.setDrawingBufferSize(width, height, pixelRatio);
+    const size = this.readBufferSize();
+    this.pipeline?.setSize(size.width, size.height);
+  }
+
+  /** Reads what bounds the size of a capture on this graphics card. */
+  private readCaptureLimits(): { maxDimension: number; maxPixels: number } {
+    const gl = this.renderer.getContext();
+    const renderbufferLimit: unknown = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE);
+    return {
+      maxDimension: Math.min(
+        this.renderer.capabilities.maxTextureSize,
+        typeof renderbufferLimit === 'number' ? renderbufferLimit : Infinity,
+      ),
+      maxPixels: CAPTURE_MAX_PIXELS,
+    };
+  }
 
   /**
    * Replaces the mesh of one chunk by a fresh meshing of the grid; a chunk that shows no
@@ -358,7 +681,14 @@ export class ViewportEngine {
       existing.geometry = geometry;
       return;
     }
-    const mesh = new Mesh(geometry, this.voxelMaterial.material);
+    const { material } =
+      this.rendering === 'maquette' ? this.maquetteMaterial : this.voxelMaterial;
+    const mesh = new Mesh(geometry, material);
+    // Only used while the renderer draws shadows, in the maquette preview. The shadow
+    // map needs the material that knows the step threshold, not the renderer's own.
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.customDepthMaterial = this.shadowMaterial;
     this.chunkMeshes.set(key, mesh);
     this.renderScene.add(mesh);
   }

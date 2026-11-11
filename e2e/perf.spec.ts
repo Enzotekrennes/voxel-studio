@@ -3,7 +3,9 @@
  * production build and measures, in Chromium with hardware acceleration, the frame rate
  * while orbiting, the time between an edit and the frame that shows it, the replay, the
  * box, fill and undo of large edits, the automatic save, the `.glb` export and the
- * memory used. Results are printed and written to `perf-results/<label>/`.
+ * memory used. The same scene is then measured in the maquette preview of F9: switching
+ * to the preview, orbiting, laying a voxel and capturing a PNG image. Results are
+ * printed and written to `perf-results/<label>/`, with a screenshot of each render mode.
  *
  * Not part of `pnpm e2e`: run it with `pnpm perf` (see `e2e/perf.config.ts`).
  *
@@ -15,7 +17,15 @@
 import { mkdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import {
+  expect,
+  test,
+  type Browser,
+  type BrowserType,
+  type Locator,
+  type Page,
+  type TestInfo,
+} from '@playwright/test';
 import { MathUtils, PerspectiveCamera, Vector3 } from 'three';
 
 import { resolveBoxEdits } from '../src/features/editing/box';
@@ -63,6 +73,18 @@ const MAX_EDIT_LATENCY_MS = 50;
 
 /** F7: longest `.glb` export accepted, in milliseconds. */
 const MAX_EXPORT_MS = 10_000;
+
+/** Maquette preview: longest switch from the editing view accepted, in milliseconds. */
+const MAX_PREVIEW_SWITCH_MS = 2000;
+
+/** Maquette preview: lowest frame rate accepted while orbiting, in frames per second. */
+const MIN_PREVIEW_ORBIT_FPS = 30;
+
+/** Maquette preview: longest time accepted between laying a voxel and its frame, in ms. */
+const MAX_PREVIEW_EDIT_LATENCY_MS = 150;
+
+/** Longest PNG capture at the size of the viewport accepted, in milliseconds. */
+const MAX_CAPTURE_MS = 3000;
 
 /** Name of the project that removes the frame rate cap; see `perf.config.ts`. */
 const UNCAPPED_PROJECT = 'gpu-uncapped';
@@ -232,6 +254,26 @@ class Aim {
       hit.voxel.z === z;
     return reached ? point : null;
   }
+}
+
+/**
+ * Starts a browser of its own for a measurement that must find nothing ready: the
+ * browser of the run keeps the shaders compiled by the earlier tests, which hides the
+ * cost of the first use of the maquette preview.
+ *
+ * @param browserType - Kind of browser of the run, from the `playwright` fixture.
+ * @param testInfo - Test being run; its project gives the launch options (hardware
+ *   acceleration), the window size and the address of the application.
+ * @returns The browser, to close at the end of the test, and a page of it.
+ */
+async function launchFreshBrowser(
+  browserType: BrowserType,
+  testInfo: TestInfo,
+): Promise<{ browser: Browser; page: Page }> {
+  const { launchOptions, viewport, baseURL } = testInfo.project.use;
+  const browser = await browserType.launch(launchOptions);
+  const page = await browser.newPage({ viewport, baseURL });
+  return { browser, page };
 }
 
 /**
@@ -430,6 +472,86 @@ async function report(
   }
 }
 
+/**
+ * Finds where to click to lay single voxels on the benchmark scene: the tops of
+ * `EDIT_SAMPLE_COUNT` columns the start camera sees. The first place is on the corner
+ * of four chunks: the costliest single edit.
+ *
+ * @param aim - Aiming helper of the canvas.
+ * @returns The page positions.
+ */
+function findEditPlaces(aim: Aim): PagePoint[] {
+  const places: PagePoint[] = [];
+  for (
+    let z = 64;
+    z < benchmark.grid.size.z && places.length < EDIT_SAMPLE_COUNT;
+    z += 7
+  ) {
+    for (
+      let x = 64;
+      x < benchmark.grid.size.x && places.length < EDIT_SAMPLE_COUNT;
+      x += 9
+    ) {
+      const place = aim.columnTop(x, z);
+      if (place !== null) places.push(place);
+    }
+  }
+  expect(places).toHaveLength(EDIT_SAMPLE_COUNT);
+  return places;
+}
+
+/**
+ * Summarizes the frames of an orbit as frame rates and frame times.
+ *
+ * @param frames - Frames drawn while orbiting freely, oldest first.
+ * @param synced - Frames drawn while each one waited for the GPU.
+ * @returns The mean frame rate, the frame rate of the slowest 1 % of the frames, the
+ *   median time the page spent on a frame and the median time of a whole frame, GPU
+ *   included, in milliseconds.
+ */
+function summarizeOrbit(
+  frames: readonly FrameSample[],
+  synced: readonly FrameSample[],
+): { fps: number; onePercentLow: number; cpu: number; whole: number } {
+  const starts = frames.map((frame) => frame.start);
+  const intervals = starts.slice(1).map((start, index) => start - (starts[index] ?? 0));
+  const elapsed = (starts.at(-1) ?? 0) - (starts[0] ?? 0);
+  const slowest = [...intervals].sort((a, b) => b - a);
+  return {
+    fps: ((frames.length - 1) * 1000) / elapsed,
+    onePercentLow: 1000 / (slowest[Math.floor(intervals.length / 100)] ?? 1),
+    cpu: median(frames.map((frame) => frame.end - frame.start)),
+    whole: median(synced.map((frame) => frame.end - frame.start)),
+  };
+}
+
+/**
+ * Shows the maquette preview with the switch of the top bar and measures the switch.
+ *
+ * @param page - Page of the test, in the editing view.
+ * @returns The time from the click to the end of the first frame of the preview, and
+ *   the time the click kept the page busy (creating the passes of the preview and
+ *   compiling their shaders, the first time).
+ */
+async function showPreview(page: Page): Promise<Latency> {
+  const toggle = page.getByRole('switch', { name: 'Aperçu maquette' });
+  const latency = await measure(page, 'click', () => toggle.click());
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  return latency;
+}
+
+/**
+ * Saves a screenshot of the page next to the results of the run.
+ *
+ * @param page - Page of the test.
+ * @param name - File name, without extension.
+ */
+async function saveScreenshot(page: Page, name: string): Promise<void> {
+  const directory = path.join('perf-results', process.env.PERF_LABEL ?? 'latest');
+  await mkdir(directory, { recursive: true });
+  await page.screenshot({ path: path.join(directory, `${name}.png`) });
+}
+
 /** Reads the WebGL renderer the application draws with, as reported by the browser. */
 async function readRenderer(page: Page): Promise<string> {
   return page.evaluate(() => {
@@ -473,16 +595,10 @@ test('orbit of the 200 000-voxel scene', async ({ page }, testInfo) => {
     const sizeLabel = `${String(size.width)} × ${String(size.height)}`;
 
     const frames = await orbit(page, false);
-    const starts = frames.map((frame) => frame.start);
-    const intervals = starts.slice(1).map((start, index) => start - (starts[index] ?? 0));
-    const elapsed = (starts.at(-1) ?? 0) - (starts[0] ?? 0);
-    const fps = ((frames.length - 1) * 1000) / elapsed;
-    const slowest = [...intervals].sort((a, b) => b - a);
-    const onePercentLow = 1000 / (slowest[Math.floor(intervals.length / 100)] ?? 1);
-    const cpu = median(frames.map((frame) => frame.end - frame.start));
-
-    const synced = await orbit(page, true);
-    const whole = median(synced.map((frame) => frame.end - frame.start));
+    const { fps, onePercentLow, cpu, whole } = summarizeOrbit(
+      frames,
+      await orbit(page, true),
+    );
 
     measures.push(
       {
@@ -552,23 +668,7 @@ test('editing, replay, save and export of the 200 000-voxel scene', async ({
   const aim = new Aim(box);
 
   // Single voxels, added then removed at the same places, so the scene ends unchanged.
-  // The first place is on the corner of four chunks: the costliest single edit.
-  const places: PagePoint[] = [];
-  for (
-    let z = 64;
-    z < benchmark.grid.size.z && places.length < EDIT_SAMPLE_COUNT;
-    z += 7
-  ) {
-    for (
-      let x = 64;
-      x < benchmark.grid.size.x && places.length < EDIT_SAMPLE_COUNT;
-      x += 9
-    ) {
-      const place = aim.columnTop(x, z);
-      if (place !== null) places.push(place);
-    }
-  }
-  expect(places).toHaveLength(EDIT_SAMPLE_COUNT);
+  const places = findEditPlaces(aim);
 
   for (const [key, verb] of [
     ['a', "Pose d'un voxel"],
@@ -824,6 +924,219 @@ test('editing, replay, save and export of the 200 000-voxel scene', async ({
   expect.soft(exported.duration, 'export').toBeLessThan(MAX_EXPORT_MS);
 
   await report(testInfo.project.name, 'editing', renderer, measures);
+});
+
+test('orbit of the 200 000-voxel scene in the maquette preview', async ({
+  page,
+}, testInfo) => {
+  await openInstrumentedEditor(page);
+  await openBenchmarkScene(page);
+  const renderer = await readRenderer(page);
+  const capped = testInfo.project.name !== UNCAPPED_PROJECT;
+  await showPreview(page);
+  const measures: Measure[] = [];
+
+  for (const size of ORBIT_WINDOW_SIZES) {
+    await page.setViewportSize(size);
+    const sizeLabel = `${String(size.width)} × ${String(size.height)}`;
+    const frames = await orbit(page, false);
+    const { fps, onePercentLow, cpu, whole } = summarizeOrbit(
+      frames,
+      await orbit(page, true),
+    );
+    measures.push(
+      {
+        label: `Aperçu, orbite ${sizeLabel} : images/s${capped ? '' : ' (sans plafond)'}`,
+        value: round(fps),
+        unit: 'img/s',
+        threshold: `≥ ${String(MIN_PREVIEW_ORBIT_FPS)}`,
+      },
+      {
+        label: `Aperçu, orbite ${sizeLabel} : images/s, 1 % les plus lentes`,
+        value: round(onePercentLow),
+        unit: 'img/s',
+      },
+      {
+        label: `Aperçu, orbite ${sizeLabel} : temps processeur d'une image (médiane)`,
+        value: round(cpu),
+        unit: 'ms',
+      },
+      {
+        label: `Aperçu, orbite ${sizeLabel} : image complète, GPU attendu (médiane)`,
+        value: round(whole),
+        unit: 'ms',
+      },
+    );
+    if (size === ORBIT_WINDOW_SIZES[0]) {
+      const last = frames.at(-1);
+      measures.push(
+        { label: 'Aperçu : triangles par image', value: last?.triangles ?? 0, unit: '' },
+        {
+          label: 'Aperçu : appels de dessin par image',
+          value: last?.draws ?? 0,
+          unit: '',
+        },
+      );
+    }
+    expect
+      .soft(fps, `preview orbit at ${sizeLabel}`)
+      .toBeGreaterThanOrEqual(MIN_PREVIEW_ORBIT_FPS);
+  }
+
+  await report(testInfo.project.name, 'preview-orbit', renderer, measures);
+});
+
+test('switch, editing and capture of the 200 000-voxel scene in the maquette preview', async ({
+  playwright,
+}, testInfo) => {
+  test.skip(
+    testInfo.project.name === UNCAPPED_PROJECT,
+    'Measured once, with the frame rate cap of a real screen.',
+  );
+  const { browser, page } = await launchFreshBrowser(playwright.chromium, testInfo);
+  const canvas = await openInstrumentedEditor(page);
+  await openBenchmarkScene(page);
+  const renderer = await readRenderer(page);
+  const measures: Measure[] = [];
+  await saveScreenshot(page, 'mode-edition');
+
+  // First switch of a browser session: the passes are created, their shaders compiled.
+  const firstSwitch = await showPreview(page);
+  measures.push(
+    {
+      label: 'Bascule édition → aperçu, première fois → image affichée',
+      value: round(firstSwitch.toFrame),
+      unit: 'ms',
+      threshold: `< ${String(MAX_PREVIEW_SWITCH_MS)}`,
+    },
+    {
+      label: 'Bascule édition → aperçu, première fois : page occupée',
+      value: round(firstSwitch.handling),
+      unit: 'ms',
+    },
+  );
+  expect.soft(firstSwitch.toFrame, 'first switch').toBeLessThan(MAX_PREVIEW_SWITCH_MS);
+  await saveScreenshot(page, 'apercu-maquette');
+
+  // Later switches reuse the passes.
+  const toggle = page.getByRole('switch', { name: 'Aperçu maquette' });
+  const back = await measure(page, 'click', () => toggle.click());
+  const again = await showPreview(page);
+  measures.push(
+    {
+      label: 'Bascule aperçu → édition → image affichée',
+      value: round(back.toFrame),
+      unit: 'ms',
+    },
+    {
+      label: 'Bascule édition → aperçu, fois suivantes → image affichée',
+      value: round(again.toFrame),
+      unit: 'ms',
+      threshold: `< ${String(MAX_PREVIEW_SWITCH_MS)}`,
+    },
+  );
+
+  // Single voxels laid in the preview: remeshing, shadow map and the passes.
+  const box = await canvas.boundingBox();
+  if (box === null) throw new Error('The viewport canvas is not displayed.');
+  const places = findEditPlaces(new Aim(box));
+  await page.keyboard.press('a');
+  const latencies: Latency[] = [];
+  for (const place of places) {
+    await page.mouse.move(place.x, place.y);
+    latencies.push(await measure(page, 'pointerdown', () => page.mouse.down()));
+    await page.mouse.up();
+  }
+  const toFrame = latencies.map((latency) => latency.toFrame);
+  measures.push(
+    {
+      label: "Aperçu, pose d'un voxel → image affichée (médiane)",
+      value: round(median(toFrame)),
+      unit: 'ms',
+      threshold: `< ${String(MAX_PREVIEW_EDIT_LATENCY_MS)}`,
+    },
+    {
+      label: "Aperçu, pose d'un voxel → image affichée (maximum)",
+      value: round(Math.max(...toFrame)),
+      unit: 'ms',
+      threshold: `< ${String(MAX_PREVIEW_EDIT_LATENCY_MS)}`,
+    },
+  );
+  expect
+    .soft(Math.max(...toFrame), 'voxel laid in the preview')
+    .toBeLessThan(MAX_PREVIEW_EDIT_LATENCY_MS);
+  await expectVoxelCount(page, BENCHMARK_VOXEL_COUNT + EDIT_SAMPLE_COUNT);
+
+  // Capture at the size of the viewport: from the click to the download of the file.
+  await settle(page);
+  await page.evaluate(() => {
+    window.__perfProbe.downloads = [];
+  });
+  const downloading = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Capture PNG' }).click();
+  const download = await downloading;
+  const captureDuration = await page.evaluate(() => {
+    const probe = window.__perfProbe;
+    return (probe.downloads.at(-1) ?? 0) - (probe.inputs.click ?? 0);
+  });
+  const { size: fileSize } = await stat(await download.path());
+  expect(download.suggestedFilename()).toMatch(/\.png$/);
+  measures.push(
+    {
+      label: "Capture PNG ×1 depuis l'aperçu : du clic au téléchargement",
+      value: round(captureDuration),
+      unit: 'ms',
+      threshold: `< ${String(MAX_CAPTURE_MS)}`,
+    },
+    {
+      label: 'Capture PNG ×1 : taille du fichier',
+      value: round(fileSize / 1e6),
+      unit: 'Mo',
+    },
+  );
+  expect.soft(captureDuration, 'capture').toBeLessThan(MAX_CAPTURE_MS);
+
+  await report(testInfo.project.name, 'preview', renderer, measures);
+  await browser.close();
+});
+
+test('first capture of the 200 000-voxel scene, from the editing view', async ({
+  playwright,
+}, testInfo) => {
+  test.skip(
+    testInfo.project.name === UNCAPPED_PROJECT,
+    'Measured once, with the frame rate cap of a real screen.',
+  );
+  const { browser, page } = await launchFreshBrowser(playwright.chromium, testInfo);
+  await openInstrumentedEditor(page);
+  await openBenchmarkScene(page);
+  const renderer = await readRenderer(page);
+
+  // The capture has to start the preview first: passes created, shaders compiled.
+  await settle(page);
+  const downloading = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Capture PNG' }).click();
+  await downloading;
+  const duration = await page.evaluate(() => {
+    const probe = window.__perfProbe;
+    return (probe.downloads.at(-1) ?? 0) - (probe.inputs.click ?? 0);
+  });
+  await expect(page.getByRole('switch', { name: 'Aperçu maquette' })).toHaveAttribute(
+    'aria-checked',
+    'false',
+  );
+  expect.soft(duration, 'first capture').toBeLessThan(MAX_CAPTURE_MS);
+
+  await report(testInfo.project.name, 'first-capture', renderer, [
+    {
+      label:
+        "Première capture PNG ×1 depuis le mode édition (démarrage de l'aperçu inclus)",
+      value: round(duration),
+      unit: 'ms',
+      threshold: `< ${String(MAX_CAPTURE_MS)}`,
+    },
+  ]);
+  await browser.close();
 });
 
 test('pure computations on the 200 000-voxel scene, outside the browser', async () => {

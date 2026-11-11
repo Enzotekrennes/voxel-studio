@@ -1,8 +1,10 @@
 /**
- * Stage of the editing view: everything around the voxels. Builds the radial backdrop,
- * the table top with the grid footprint, the grid lines, the axis lines and the lights.
- * Exposes `createStage` and the `Stage` it returns. Voxel meshes, camera and renderer
- * are handled by `viewport-engine.ts`.
+ * Stage of the viewport: everything around the voxels. Builds the radial backdrop, the
+ * table top with the grid footprint, the grid lines, the axis lines and the lights, and
+ * prepares what the maquette preview adds to them: the shadow of the key light, fitted to
+ * the scene, and the depth of the table, which the screen-space ambient occlusion reads.
+ * Exposes `createStage` and the `Stage` it returns. Voxel meshes, camera, renderer and
+ * the choice of what each render mode draws are handled by `viewport-engine.ts`.
  */
 import {
   BufferGeometry,
@@ -16,6 +18,7 @@ import {
   LineSegments,
   MathUtils,
   Mesh,
+  MeshBasicMaterial,
   MeshStandardMaterial,
   PlaneGeometry,
   SRGBColorSpace,
@@ -25,6 +28,7 @@ import {
 
 import type { Vec3 } from '../scene';
 
+import { fitShadowFrustum } from './maquette/shadow-frustum';
 import {
   AXIS_OPACITY,
   FILL_LIGHT_INTENSITY,
@@ -35,19 +39,45 @@ import {
   KEY_LIGHT_AZIMUTH_DEGREES,
   KEY_LIGHT_ELEVATION_DEGREES,
   KEY_LIGHT_INTENSITY,
+  SHADOW_BIAS,
+  SHADOW_FRUSTUM_MARGIN,
+  SHADOW_INTENSITY,
+  SHADOW_MAP_SIZE,
+  SHADOW_RADIUS,
   TABLE_FADE_START,
   TABLE_ROUGHNESS,
   TABLE_SIZE_FACTOR,
 } from './render-config';
+import { GUIDE_LAYER, setLayer } from './render-layers';
 import type { SceneColors } from './scene-colors';
 
 /** The objects that dress the scene around the voxels. */
 export interface Stage {
-  /** Table, footprint, grid, axes and lights, to add to the rendered scene. */
+  /**
+   * Table, footprint, grid, axes and lights, to add to the rendered scene. The table and
+   * its footprint are on the model layer, the grid and the axes on the guide layer (see
+   * `render-layers.ts`); the lights shine on every layer.
+   */
   readonly group: Group;
-  /** Backdrop texture, to set as the background of the rendered scene. */
+  /**
+   * Backdrop texture, to set as the background of the rendered scene (editing view) or
+   * to lay behind the model (maquette preview).
+   */
   readonly backdrop: Texture;
-  /** Releases the GPU resources of the stage (geometries, materials, textures). */
+  /**
+   * Prepares the stage for one of the two renderings.
+   *
+   * @param enabled - `true` for the maquette preview: the key light casts shadows and
+   *   the table writes its depth, so that the voxels standing on it darken it where
+   *   they touch it. `false` (the state of a new stage) for the editing view: no shadow,
+   *   and nothing lying on the table plane writes depth.
+   * @remarks The shadows are only drawn while the renderer has its shadow map enabled.
+   */
+  setMaquetteRendering(enabled: boolean): void;
+  /**
+   * Releases the GPU resources of the stage (geometries, materials, textures and the
+   * shadow map).
+   */
   dispose(): void;
 }
 
@@ -55,6 +85,9 @@ export interface Stage {
 // them back to front, after the opaque voxels, so they never flicker against each other.
 const RENDER_ORDER_TABLE = 1;
 const RENDER_ORDER_FOOTPRINT = 2;
+// The depth of the table is written once its colors are drawn: lying in the same plane,
+// the footprint would otherwise fight with it for each pixel.
+const RENDER_ORDER_TABLE_DEPTH = 2.5;
 const RENDER_ORDER_GRID = 3;
 const RENDER_ORDER_AXES = 4;
 
@@ -175,8 +208,12 @@ function gridLinePoints(size: Vec3): { minor: number[]; major: number[] } {
  * The table is much wider than the grid and fades to transparent toward its edge, so it
  * melts into the backdrop without a visible horizon. The footprint of the grid is a
  * slightly darker band carrying the grid lines; the three axis lines start at the grid
- * origin and run along the scene size. Lighting is the editing one: a warm key light
- * from the upper front left and a hemisphere fill, without cast shadows.
+ * origin and run along the scene size. Lighting is a warm key light from the upper front
+ * left and a hemisphere fill. The stage starts in the editing look, without cast
+ * shadows; see `Stage.setMaquetteRendering`.
+ *
+ * The key light stands where its shadow camera, fitted to the grid, needs it. Only its
+ * direction matters to the lighting, so both render modes are lit alike.
  *
  * @param size - Scene size in voxels; y is the height.
  * @param colors - Scene colors read from the design tokens.
@@ -227,6 +264,21 @@ export function createStage(size: Vec3, colors: SceneColors): Stage {
     }),
     RENDER_ORDER_FOOTPRINT,
   );
+  table.receiveShadow = true;
+  footprint.receiveShadow = true;
+
+  // Same plane as the table, depth only: it lets the ambient occlusion of the preview
+  // see the table. Transparent, so that it is sorted with the flat layers, after the
+  // footprint, instead of being drawn before them with the opaque voxels.
+  const tableDepth = createFlatLayer(
+    tableSide,
+    tableSide,
+    centerX,
+    centerZ,
+    new MeshBasicMaterial({ colorWrite: false, transparent: true }),
+    RENDER_ORDER_TABLE_DEPTH,
+  );
+  tableDepth.visible = false;
 
   const gridPoints = gridLinePoints(size);
   const minorGrid = createLines(
@@ -262,19 +314,48 @@ export function createStage(size: Vec3, colors: SceneColors): Stage {
   const keyLight = new DirectionalLight(colors.lightKey, KEY_LIGHT_INTENSITY);
   const azimuth = MathUtils.degToRad(KEY_LIGHT_AZIMUTH_DEGREES);
   const elevation = MathUtils.degToRad(KEY_LIGHT_ELEVATION_DEGREES);
-  // A directional light shines from its position toward the origin: only the direction matters.
-  keyLight.position.set(
-    -Math.sin(azimuth) * Math.cos(elevation),
-    Math.sin(elevation),
-    Math.cos(azimuth) * Math.cos(elevation),
-  );
+  const towardLight = {
+    x: -Math.sin(azimuth) * Math.cos(elevation),
+    y: Math.sin(elevation),
+    z: Math.cos(azimuth) * Math.cos(elevation),
+  };
+  // A directional light shines from its position toward its target: only that direction
+  // matters to the lighting, so the light is placed where its shadow camera must stand.
+  const frustum = fitShadowFrustum(size, towardLight, SHADOW_FRUSTUM_MARGIN);
+  keyLight.position.set(frustum.position.x, frustum.position.y, frustum.position.z);
+  keyLight.target.position.set(frustum.target.x, frustum.target.y, frustum.target.z);
+  const { shadow } = keyLight;
+  shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
+  shadow.radius = SHADOW_RADIUS;
+  shadow.bias = SHADOW_BIAS;
+  shadow.intensity = SHADOW_INTENSITY;
+  shadow.camera.left = -frustum.halfWidth;
+  shadow.camera.right = frustum.halfWidth;
+  shadow.camera.top = frustum.halfHeight;
+  shadow.camera.bottom = -frustum.halfHeight;
+  shadow.camera.near = 0;
+  shadow.camera.far = frustum.far;
+  shadow.camera.updateProjectionMatrix();
 
-  const drawables = [table, footprint, minorGrid, majorGrid, axes];
-  group.add(...drawables, fillLight, keyLight);
+  const guides = [minorGrid, majorGrid, axes];
+  for (const guide of guides) setLayer(guide, GUIDE_LAYER);
+  // The lights shine on every layer: a pass that draws the overlays alone then sees the
+  // same lights as the others. With lights that come and go from one pass to the next,
+  // the renderer would prepare the lit materials again at each frame.
+  fillLight.layers.enableAll();
+  keyLight.layers.enableAll();
+
+  const drawables = [table, footprint, tableDepth, ...guides];
+  // The target of a light only moves it once it is part of the scene.
+  group.add(...drawables, fillLight, keyLight, keyLight.target);
 
   return {
     group,
     backdrop,
+    setMaquetteRendering(enabled) {
+      keyLight.castShadow = enabled;
+      tableDepth.visible = enabled;
+    },
     dispose() {
       for (const drawable of drawables) {
         drawable.geometry.dispose();
@@ -283,6 +364,8 @@ export function createStage(size: Vec3, colors: SceneColors): Stage {
       }
       tableFade.dispose();
       backdrop.dispose();
+      // Releases the shadow map of the light.
+      keyLight.dispose();
     },
   };
 }

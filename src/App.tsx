@@ -12,17 +12,16 @@ import { exportGlb } from './features/formats/glb';
 import { exportVox, importVox } from './features/formats/vox';
 import { EditorShell, Timeline, type FileActions } from './features/shell';
 import { openProject, saveProject, useSceneStorage } from './features/storage';
+import { capturePng } from './features/viewport/maquette';
 
-/**
- * Handlers of the top-bar file actions. Capture PNG is shown disabled until its feature
- * adds a handler.
- */
+/** Handlers of the top-bar file actions. */
 const FILE_ACTIONS: FileActions = {
   open: openProject,
   save: saveProject,
   importVox,
   exportGlb,
   exportVox,
+  capturePng,
 };
 
 /**

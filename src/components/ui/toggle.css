@@ -1,0 +1,114 @@
+/*
+ * Toggle: on/off switch at the 32px control height, a label followed by a pill track
+ * with a thumb. On: accent track and thumb on the right, so the state is told by a
+ * position as well as by a color.
+ */
+
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--size-control);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-tight);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--easing-standard);
+}
+
+.toggle:not([aria-disabled='true']):hover {
+  background: var(--color-surface-hover);
+}
+
+.toggle:not([aria-disabled='true']):active {
+  background: var(--color-surface-active);
+}
+
+/* Off: an outlined track (drawn inside, it takes no room) and a muted thumb on the left. */
+.toggle__track {
+  position: relative;
+  flex: none;
+  width: var(--space-8);
+  height: calc(var(--space-4) + var(--space-1));
+  border-radius: var(--radius-pill);
+  box-shadow: inset 0 0 0 1px var(--color-border-strong);
+  transition: background-color var(--duration-fast) var(--easing-standard);
+}
+
+.toggle__thumb {
+  position: absolute;
+  top: var(--space-1);
+  left: var(--space-1);
+  width: var(--space-3);
+  height: var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--color-text-muted);
+  transition:
+    translate var(--duration-fast) var(--easing-standard),
+    background-color var(--duration-fast) var(--easing-standard);
+}
+
+.toggle[aria-checked='true'] .toggle__track {
+  background: var(--color-accent);
+  box-shadow: none;
+}
+
+.toggle[aria-checked='true'] .toggle__thumb {
+  background: var(--color-text-on-accent);
+  translate: var(--space-3) 0;
+}
+
+/* Disabled: muted text and thumb, decorative outline, no pointer feedback. */
+.toggle[aria-disabled='true'] {
+  color: var(--color-text-disabled);
+  cursor: default;
+}
+
+.toggle[aria-disabled='true'] .toggle__track {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--color-border);
+}
+
+.toggle[aria-disabled='true'] .toggle__thumb {
+  background: var(--color-text-disabled);
+}
+
+/* Label hidden on screen: it stays the accessible name of the switch. */
+.toggle--label-hidden .toggle__label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* Below 1280px the top bar shows no label (design.md, layout); 1279px is that limit. */
+@media (max-width: 1279px) {
+  .toggle--label-wide-only .toggle__label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+}
+
+/* Up to the 1440px of the reference layout, a bar of labelled buttons is already full. */
+@media (max-width: 1599px) {
+  .toggle--label-widest-only .toggle__label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+}

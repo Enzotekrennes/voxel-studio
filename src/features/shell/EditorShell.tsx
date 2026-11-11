@@ -1,8 +1,10 @@
 /**
  * Editor shell: lays out the top bar, the tool column, the 3D viewport, the palette
- * panel and the slot of the step timeline; wires the viewport to the editing tools and
- * to the step replay, runs the keyboard shortcuts (including N, next step), tells why an
- * edit was refused, and hosts the dialogs and messages. Exposes `EditorShell`.
+ * panel and the slot of the step timeline; wires the viewport to the editing tools, to
+ * the step replay and to the render mode (editing view or maquette preview), runs the
+ * keyboard shortcuts (including N, next step), tells why an edit was refused or why the
+ * maquette preview is unavailable, and hosts the dialogs and messages. Exposes
+ * `EditorShell`.
  * Below 1024px of width, or without WebGL 2, a full-screen message replaces the editor.
  * File formats are not handled here: file actions plug in through props; the timeline
  * itself is given through the `timeline` prop. While a box is dragged, the hint at the
@@ -30,6 +32,11 @@ import { createScene } from '../scene';
 import { attachStepsController, attachStepsShortcuts } from '../steps';
 import { notifyPaletteEdited, useUnsavedChanges } from '../storage';
 import { Viewport, isWebGL2Available, type ViewportEngine } from '../viewport';
+import {
+  attachRenderModeController,
+  maquetteUnavailableMessage,
+  type MaquetteUnavailableReason,
+} from '../viewport/maquette';
 
 import {
   FILE_ACTION_DESCRIPTIONS,
@@ -105,6 +112,16 @@ function attachRefusalMessages(): () => void {
   });
 }
 
+/**
+ * Tells the user that the maquette preview cannot run, and that editing goes on. Shown
+ * until closed: it explains why the switch of the top bar just turned itself off.
+ *
+ * @param reason - Why the preview cannot run.
+ */
+function reportMaquetteUnavailable(reason: MaquetteUnavailableReason): void {
+  toast.warning(maquetteUnavailableMessage(reason), { persistent: true, unique: true });
+}
+
 /** The editor itself, for windows of 1024px and more with WebGL 2. */
 function Editor({
   fileActions,
@@ -144,7 +161,8 @@ function Editor({
 
   // Stable identity: the viewport recreates its engine when this callback changes.
   // One editing controller and one steps controller at a time, those of the live engine:
-  // a second steps controller would make the replay advance twice as fast.
+  // a second steps controller would make the replay advance twice as fast. The render
+  // mode controller shows the new engine in the mode the user chose.
   const connectEngine = useCallback((engine: ViewportEngine | null) => {
     detachControllers.current?.();
     detachControllers.current = null;
@@ -152,9 +170,14 @@ function Editor({
     if (engine === null) return;
     const detachEditing = attachEditingController(engine);
     const detachSteps = attachStepsController(engine);
+    const detachRenderMode = attachRenderModeController(
+      engine,
+      reportMaquetteUnavailable,
+    );
     detachControllers.current = () => {
       detachEditing();
       detachSteps();
+      detachRenderMode();
     };
   }, []);
 
@@ -336,8 +359,9 @@ function Editor({
  * @returns The editor or the message.
  * @remarks Listens to the keyboard on the window (tool, undo/redo, next step, new
  *   scene, help and available file shortcuts) while no dialog is open; drives the step
- *   threshold and the replay clock of the viewport; shows a message each time an edit is
- *   refused because editing is locked.
+ *   threshold, the replay clock and the render mode of the viewport; shows a message
+ *   each time an edit is refused because editing is locked, and once when the maquette
+ *   preview turns out to be unavailable.
  */
 export function EditorShell({
   fileActions = NO_FILE_ACTIONS,

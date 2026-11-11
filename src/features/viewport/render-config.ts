@@ -1,7 +1,9 @@
 /**
- * Numeric settings of the editing view: camera, lights, table, grid and material values
- * taken from the render direction of `docs/design.md`. Colors are not here: they are
- * design tokens, read by `scene-colors.ts`.
+ * Numeric settings of the viewport: camera, lights, table, grid and material values of
+ * the editing view, then the soft shadows, the screen-space ambient occlusion, the bevel
+ * and the PNG capture of the maquette preview, all taken from the render direction of
+ * `docs/design.md`. Colors are not here: they are design tokens, read by
+ * `scene-colors.ts`.
  */
 
 /** Vertical field of view of the camera, in degrees: a moderate lens with little distortion. */
@@ -147,3 +149,117 @@ export const KEYBOARD_ZOOM_STEP_FACTOR = 1.2;
  * its target: the model slides by the same amount on screen at any zoom level.
  */
 export const KEYBOARD_PAN_STEP_FACTOR = 0.05;
+
+// ---------------------------------------------------------------------------
+// Maquette preview. Starting values from the design; they are meant to be tuned by eye.
+// ---------------------------------------------------------------------------
+
+/**
+ * Number of samples per pixel of the preview image: smooths the edges of the voxels
+ * (multisampling). 4 is what every WebGL 2 implementation provides for common formats;
+ * the renderer lowers it by itself where the graphics card offers less.
+ */
+export const MAQUETTE_SAMPLES = 4;
+
+/** Side of the shadow map of the key light, in texels: the design asks for 2048. */
+export const SHADOW_MAP_SIZE = 2048;
+
+/**
+ * Radius of the soft shadow filter, in texels of the shadow map: the width of the blurred
+ * edge of a shadow. The design asks for about 4.
+ */
+export const SHADOW_RADIUS = 4;
+
+/**
+ * Share of the key light a shadow removes, 0 (no shadow) to 1. The hemisphere fill still
+ * lights the shadowed surfaces, so full strength already gives soft, readable shadows.
+ */
+export const SHADOW_INTENSITY = 1;
+
+/**
+ * Offset added to the depth compared with the shadow map, as a fraction of the depth
+ * range of the shadow camera. The shadow map holds the faces turned away from the light,
+ * which lie exactly in the plane of the lit faces next to them (the underside of a voxel
+ * and the table around it): a slightly negative value settles those ties as "lit"
+ * instead of leaving a speckled band along the contact.
+ */
+export const SHADOW_BIAS = -0.0001;
+
+/**
+ * Margin kept around the scene in the shadow camera, in voxels: the soft filter reads a
+ * few texels around each point, which must stay inside the shadow map.
+ */
+export const SHADOW_FRUSTUM_MARGIN = 2;
+
+/**
+ * Radius of the screen-space ambient occlusion, in voxels: how far a surface looks for
+ * what hides the ambient light. The design asks for about half a voxel, which darkens
+ * the foot of the walls and the inner corners without dimming whole faces.
+ */
+export const SCREEN_OCCLUSION_RADIUS = 0.5;
+
+/**
+ * Number of depth samples of the ambient occlusion per pixel. 16 is the default of the
+ * Three.js pass: fewer samples show as noise, more cost frame rate.
+ */
+export const SCREEN_OCCLUSION_SAMPLES = 16;
+
+/**
+ * Depth range, in voxels, within which a surface counts as an occluder: beyond it, a
+ * surface seen behind another one is taken as unrelated, which keeps a voxel in the
+ * foreground from darkening the table far behind it.
+ */
+export const SCREEN_OCCLUSION_THICKNESS = 1;
+
+/**
+ * Exponent applied to the ambient occlusion: 1 keeps the computed value, more deepens
+ * the dark corners.
+ */
+export const SCREEN_OCCLUSION_CONTRAST = 1;
+
+/** Strength of the ambient occlusion in the final image, 0 (none) to 1 (as computed). */
+export const SCREEN_OCCLUSION_INTENSITY = 1;
+
+/**
+ * Radius of the blur that removes the sampling noise of the ambient occlusion, in
+ * pixels. The blur stops at depth and orientation edges, so it does not bleed from one
+ * voxel face onto another.
+ */
+export const SCREEN_OCCLUSION_DENOISE_RADIUS = 8;
+
+/** Number of samples of that blur per pixel; 16 is the default of the Three.js pass. */
+export const SCREEN_OCCLUSION_DENOISE_SAMPLES = 16;
+
+/**
+ * How much farther than the model an editing overlay (hover cursor, tool preview, mirror
+ * plane) may lie and still be drawn over it in the maquette preview, in multiples of the
+ * change of depth of the model from one pixel to the next. The overlays are drawn after
+ * the preview, against a single depth per pixel: without a tolerance, the preview box
+ * that hugs a voxel face seen at an angle is cut into stripes. 1 covers a whole pixel.
+ */
+export const OVERLAY_DEPTH_TOLERANCE = 1;
+
+/**
+ * Width of the bevel of a voxel, as a fraction of its edge: the band along each edge of
+ * a face where the surface direction turns toward the neighboring face. The design asks
+ * for 6 %.
+ */
+export const BEVEL_WIDTH = 0.06;
+
+/**
+ * How far the surface direction turns at the very edge of a face: 1 turns it halfway
+ * toward the neighboring face (45°), so two faces of a cube meet without a crease, as a
+ * rounded edge does; lower values flatten the bevel.
+ */
+export const BEVEL_STRENGTH = 1;
+
+/** Scale factors offered for the PNG capture, relative to the pixels of the viewport. */
+export const CAPTURE_SCALES = [1, 2] as const;
+
+/**
+ * Largest number of pixels of a captured image. For the time of the capture, the canvas
+ * and the buffers of the preview take that size, two of them multisampled: at 16
+ * megapixels (4096 × 4096) they hold between one and two gigabytes of graphics memory,
+ * which current desktop cards have. A larger request is scaled down.
+ */
+export const CAPTURE_MAX_PIXELS = 4096 * 4096;

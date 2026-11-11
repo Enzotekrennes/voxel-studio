@@ -1,12 +1,19 @@
 /**
  * Top bar of the editor: product name, name of the scene with its save status, scene and
- * file actions, undo and redo, PNG capture and shortcut help. Exposes `TopBar`. Undo and redo act on the editing store
- * and are disabled while editing is locked (step replay);
- * file actions come from the `FileActions` extension point and are disabled when absent.
+ * file actions, undo and redo, the switch of the maquette preview, PNG capture and
+ * shortcut help. Exposes `TopBar`. Undo and redo act on the editing store and are
+ * disabled while editing is locked (step replay); file actions come from the
+ * `FileActions` extension point and are disabled when absent; the switch acts on the
+ * render mode store of the viewport.
  */
-import { Button, MenuButton, type MenuItem } from '../../components/ui';
+import { Button, MenuButton, Toggle, type MenuItem } from '../../components/ui';
 import { editingStore, useEditingStore } from '../editing';
 import { useUnsavedChanges } from '../storage';
+import {
+  maquetteUnavailableReasonText,
+  renderModeStore,
+  useRenderModeStore,
+} from '../viewport/maquette';
 
 import {
   FILE_ACTION_DESCRIPTIONS,
@@ -72,6 +79,37 @@ function SceneStatus() {
         )}
       </span>
     </div>
+  );
+}
+
+/**
+ * Switch between the editing view and the maquette preview of the viewport. Editing
+ * goes on in both. Once the preview turned out unable to run on the graphics card, the
+ * switch is off and disabled, with the reason in its tooltip. Its label shows from
+ * 1600px of window width: below, the labelled buttons leave it no room, and the scene
+ * name and its save status would be squeezed out; the name is then in the tooltip.
+ *
+ * @returns The switch.
+ */
+function MaquetteToggle() {
+  const mode = useRenderModeStore((state) => state.mode);
+  const availability = useRenderModeStore((state) => state.availability);
+  return (
+    <Toggle
+      label="Aperçu maquette"
+      checked={mode === 'maquette'}
+      labelVisibility="widest-only"
+      tooltipPlacement="bottom-end"
+      disabled={!availability.available}
+      disabledReason={
+        availability.available
+          ? undefined
+          : maquetteUnavailableReasonText(availability.reason)
+      }
+      onChange={(checked) => {
+        renderModeStore.getState().setMode(checked ? 'maquette' : 'edit');
+      }}
+    />
   );
 }
 
@@ -195,6 +233,7 @@ export function TopBar({
       </div>
 
       <div className="topbar__end">
+        <MaquetteToggle />
         <Button
           {...fileButton('capturePng')}
           icon="capture"
