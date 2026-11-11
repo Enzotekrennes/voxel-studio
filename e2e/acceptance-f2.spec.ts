@@ -20,6 +20,7 @@ import {
   message,
   openProjectBytes,
   projectFile,
+  readAutosave,
   saveAndRead,
   sortedVoxels,
   type FileVoxel,
@@ -424,8 +425,11 @@ test('F2.edge reloading the page in the middle of a replay brings the whole scen
   await page.getByRole('option', { name: /^Étape 1,/ }).click();
   await page.getByRole('button', { name: 'Lire' }).click();
   await expectFooter(page, 'Lecture en cours');
-  // Let the autosave of the opened file happen, then reload while playing.
-  await page.waitForTimeout(1000);
+  // Reload during the replay, but only once the automatic save holds the opened file:
+  // that save is what the reload brings back.
+  await expect
+    .poll(async () => sortedVoxels((await readAutosave(page))?.project.voxels ?? []))
+    .toEqual(sortedVoxels(THREE_STEPS));
   await page.reload();
 
   await expect(page.locator('canvas')).toBeVisible();
