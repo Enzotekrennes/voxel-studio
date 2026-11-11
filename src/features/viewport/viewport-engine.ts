@@ -3,8 +3,8 @@
  * stage and one mesh per voxel chunk, and keeps those meshes in step with the grid.
  * Exposes the `ViewportEngine` class. It is imperative on purpose and knows nothing about
  * React; `Viewport.tsx` mounts it in a canvas. It converts a pointer position into a ray
- * and draws the hover cursor it is given, but picking voxels and editing tools are not
- * handled here: see the editing feature. It applies the step threshold it is given, but
+ * and draws the hover cursor and the mirror planes it is given, but picking voxels,
+ * editing tools and the symmetry setting are not handled here: see the editing feature. It applies the step threshold it is given, but
  * step rules and replay live in the steps feature.
  */
 import {
@@ -40,6 +40,11 @@ import {
 } from './render-config';
 import { readSceneColors } from './scene-colors';
 import { createStage, type Stage } from './stage';
+import {
+  createSymmetryPlanes,
+  type SymmetryPlaneAxes,
+  type SymmetryPlanes,
+} from './symmetry-planes';
 import {
   createVoxelCursor,
   type CursorAppearance,
@@ -83,6 +88,7 @@ export class ViewportEngine {
   private readonly controls: OrbitControls;
   private readonly stage: Stage;
   private readonly cursor: VoxelCursor;
+  private readonly symmetryPlanes: SymmetryPlanes;
   private readonly voxelMaterial: VoxelMaterial = createVoxelMaterial();
   private readonly chunkMeshes = new Map<string, Mesh>();
   private frameRequest: number | null = null;
@@ -115,6 +121,8 @@ export class ViewportEngine {
     this.renderScene.add(this.stage.group);
     this.cursor = createVoxelCursor(colors);
     this.renderScene.add(this.cursor.object);
+    this.symmetryPlanes = createSymmetryPlanes(size, colors);
+    this.renderScene.add(this.symmetryPlanes.object);
 
     this.camera = new PerspectiveCamera(
       CAMERA_FOV_DEGREES,
@@ -226,14 +234,27 @@ export class ViewportEngine {
   }
 
   /**
-   * Shows the hover cursor on a cell, or hides it.
+   * Shows the hover cursor on a cell or a block of cells, with its mirror images, or
+   * hides it.
    *
-   * @param appearance - Cell and look of the cursor; `null` hides it.
+   * @param appearance - Cells and look of the cursor; `null` hides it.
    * @remarks Schedules a frame.
    */
   setCursor(appearance: CursorAppearance | null): void {
     if (appearance === null) this.cursor.hide();
     else this.cursor.show(appearance);
+    this.requestRender();
+  }
+
+  /**
+   * Shows the mirror planes of the given axes at the center of the grid and hides the
+   * others. All hidden by default.
+   *
+   * @param axes - Axes whose mirror plane is visible.
+   * @remarks Schedules a frame.
+   */
+  setSymmetryPlanes(axes: SymmetryPlaneAxes): void {
+    this.symmetryPlanes.show(axes);
     this.requestRender();
   }
 
@@ -284,6 +305,7 @@ export class ViewportEngine {
     this.voxelMaterial.material.dispose();
     this.stage.dispose();
     this.cursor.dispose();
+    this.symmetryPlanes.dispose();
     this.renderScene.clear();
     this.renderer.dispose();
   }

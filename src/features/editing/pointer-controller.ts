@@ -1,20 +1,30 @@
 /**
  * Link between the mouse, the editing tools and the viewport: the left button drives the
- * active tool on the voxel under the pointer, a drag groups its voxels into one command,
- * the hover cursor previews the next click, Alt + click picks a color, and the viewport is
- * refreshed after every change of the grid, undo and redo included. Nothing is edited
- * and no cursor is shown while the store has an editing lock.
+ * active tool on the voxel under the pointer, a drag groups its voxels into one command
+ * (or, with the Box tool, spans a block created at the release), the hover cursor
+ * previews the next click with its mirror images, Alt + click picks a color, and the
+ * viewport is refreshed after every change of the grid, undo and redo included. Nothing
+ * is edited and no cursor is shown while the store has an editing lock.
  * Exposes `attachEditingController` and the `EditingViewport` it drives. Tool rules live
- * in `tools.ts`, picking in `ray.ts`, keyboard shortcuts in `shortcuts.ts`.
+ * in `tools.ts`, `box.ts` and `fill.ts`, mirroring in `symmetry.ts`, picking in `ray.ts`,
+ * keyboard shortcuts in `shortcuts.ts`.
  */
 import type { StoreApi } from 'zustand/vanilla';
 
-import type { Scene } from '../scene';
-import type { CursorAppearance, PointerRay } from '../viewport';
+import { createCommand, type Scene, type Vec3 } from '../scene';
+import type { CursorAppearance, PointerRay, SymmetryPlaneAxes } from '../viewport';
 
+import { planBox, resolveBoxCorner, resolveBoxEdits, type BoxPlan } from './box';
 import { editingStore, type EditingSession, type EditingState } from './editing-store';
+import { resolveFillEdits } from './fill';
 import { castRay, type RayHit, type RayTarget } from './ray';
-import { ToolStroke, resolvePickedColor, resolveToolCursor } from './tools';
+import { NO_SYMMETRY, type SymmetryAxes } from './symmetry';
+import {
+  ToolStroke,
+  resolvePickedColor,
+  resolveToolCursor,
+  resolveToolEdit,
+} from './tools';
 
 /** Button index of the left mouse button in pointer events. */
 const LEFT_BUTTON = 0;
@@ -36,9 +46,16 @@ export interface EditingViewport {
   /**
    * Shows the hover cursor, or hides it.
    *
-   * @param appearance - Cell and look of the cursor; `null` hides it.
+   * @param appearance - Cells and look of the cursor; `null` hides it.
    */
   setCursor(appearance: CursorAppearance | null): void;
+  /**
+   * Shows the mirror planes of the given axes and hides the others. Optional: a viewport
+   * that cannot draw them leaves it out, and symmetry still applies to the edits.
+   *
+   * @param axes - Axes whose mirror plane is visible.
+   */
+  setSymmetryPlanes?(axes: SymmetryPlaneAxes): void;
   /** Redraws the chunks of the grid modified since the last call. */
   syncChunks(): void;
   /**
@@ -51,22 +68,52 @@ export interface EditingViewport {
   onCameraChange(listener: () => void): () => void;
 }
 
-/** A tool gesture in progress and the pointer that makes it. */
+/** A gesture of the Add, Remove or Paint tool in progress. */
 interface ActiveStroke {
+  readonly kind: 'stroke';
   readonly stroke: ToolStroke;
+  /** Pointer that makes the gesture. */
   readonly pointerId: number;
+}
+
+/** A drag of the Box tool in progress: nothing is written before the release. */
+interface ActiveBox {
+  readonly kind: 'box';
+  /** Pointer that makes the gesture. */
+  readonly pointerId: number;
+  /** Scene the gesture started on. */
+  readonly scene: Scene;
+  /** Color and symmetry of the store when the gesture started, fixed until its end. */
+  readonly activeColor: number;
+  readonly symmetry: SymmetryAxes;
+  /** Corner designated at the press. */
+  readonly start: Vec3;
+  /** Corner designated by the last pointer position that reached something. */
+  end: Vec3;
 }
 
 /**
  * Makes the left mouse button edit the scene shown by a viewport.
  *
- * - Press: starts a gesture with the active tool and color of the store, and applies it
- *   to the cell under the pointer. Move while pressed: applies it to each new cell.
- *   Release: records the whole gesture as one command through the store.
+ * - Add, Remove, Paint. Press: starts a gesture with the active tool, color and symmetry
+ *   of the store, and applies it to the cell under the pointer and to its mirror images.
+ *   Move while pressed: applies it to each new cell. Release: records the whole gesture
+ *   as one command through the store.
+ * - Box. Press: the cell the Add tool would fill becomes the first corner; nothing starts
+ *   when there is none. Move while pressed: the cell under the pointer becomes the
+ *   opposite corner (see `resolveBoxCorner`; the last one is kept while the pointer
+ *   reaches nothing) and the block is previewed, in the viewport and in `boxPreview` of
+ *   the store. Release: the block and its mirror images are created as one command (see
+ *   `resolveBoxEdits`). A cancelled pointer, or detaching, drops the box: nothing was
+ *   written yet.
+ * - Fill. Press: recolors the region of the pointed voxel as one command (see
+ *   `resolveFillEdits`); there is no drag.
  * - Alt + press: color picker. The color of the voxel under the pointer becomes the
  *   active color; the grid is not modified and no gesture starts.
- * - Move without pressing: shows the hover cursor of the active tool. The cursor is
- *   computed again when the camera moves under a still pointer.
+ * - Move without pressing: shows the hover cursor of the active tool, repeated on the
+ *   mirror cells the click would also act on. The cursor is computed again when the
+ *   camera moves under a still pointer.
+ * - The mirror planes of the active symmetry axes are shown by the viewport.
  * - Any change of the store revision (command, undo, redo) redraws the modified chunks.
  *
  * Nothing happens while the store has no session or its scene is not the one the
@@ -78,15 +125,15 @@ interface ActiveStroke {
  * @param viewport - Viewport to drive, usually the `ViewportEngine`.
  * @param store - Editing store to read and to record commands in; the application store
  *   by default.
- * @returns A function that detaches the controller: listeners removed, cursor hidden. A
- *   gesture in progress is recorded first.
+ * @returns A function that detaches the controller: listeners removed, cursor and mirror
+ *   planes hidden. A stroke in progress is recorded first; a box in progress is dropped.
  */
 export function attachEditingController(
   viewport: EditingViewport,
   store: StoreApi<EditingState> = editingStore,
 ): () => void {
   const { canvas } = viewport;
-  let active: ActiveStroke | null = null;
+  let active: ActiveStroke | ActiveBox | null = null;
   let lastPointer: { readonly clientX: number; readonly clientY: number } | null = null;
   let shownCursor = '';
 
@@ -102,22 +149,42 @@ export function attachEditingController(
     return ray === null ? null : castRay(target, ray.origin, ray.direction);
   };
 
+  /** Computes the block the box in progress would create now. */
+  const planActiveBox = (box: ActiveBox): BoxPlan | null =>
+    planBox(box.scene.grid.size, box.start, box.end, box.symmetry);
+
+  /** Computes the preview of the box in progress: the block and its mirror images. */
+  const boxCursor = (box: ActiveBox): CursorAppearance | null => {
+    const plan = planActiveBox(box);
+    if (plan === null) return null;
+    return {
+      cell: plan.region.min,
+      size: plan.size,
+      // A box too large to be created is outlined but not filled.
+      fill: plan.exceedsLimit ? null : box.scene.palette.getColor(box.activeColor),
+      outline: 'default',
+      ...(plan.mirrors.length > 0 && { mirrors: plan.mirrors.map(({ min }) => min) }),
+    };
+  };
+
   /** Computes the hover cursor for the last known pointer position. */
   const cursorUnderPointer = (): CursorAppearance | null => {
+    if (active?.kind === 'box') return boxCursor(active);
     const session = currentSession();
-    // During a gesture the edited cells themselves show what the tool does.
+    // During a stroke the edited cells themselves show what the tool does.
     if (session === null || lastPointer === null || active !== null) return null;
     const { scene } = session;
-    const { activeTool, activeColor, editLock } = store.getState();
+    const { activeTool, activeColor, symmetry, editLock } = store.getState();
     // A preview would promise an edit that the lock refuses.
     if (editLock !== null) return null;
     const hit = pick(scene.grid, lastPointer.clientX, lastPointer.clientY);
-    const cursor = resolveToolCursor(scene, activeTool, activeColor, hit);
+    const cursor = resolveToolCursor(scene, activeTool, activeColor, hit, symmetry);
     if (cursor === null) return null;
     return {
       cell: cursor.cell,
       fill: cursor.fillColor === null ? null : scene.palette.getColor(cursor.fillColor),
       outline: cursor.outline,
+      ...(cursor.mirrors.length > 0 && { mirrors: cursor.mirrors }),
     };
   };
 
@@ -130,19 +197,63 @@ export function attachEditingController(
     viewport.setCursor(cursor);
   };
 
-  /** Applies the gesture in progress to the cell under a pointer position. */
+  /** Applies the stroke in progress to the cell under a pointer position. */
   const applyStroke = (stroke: ToolStroke, event: PointerEvent): void => {
     // Picking against the stroke, not the grid: see `ToolStroke`.
     if (stroke.apply(pick(stroke, event.clientX, event.clientY))) viewport.syncChunks();
   };
 
-  /** Ends the gesture in progress and records it as one command. */
-  const finishStroke = (): void => {
-    if (active === null) return;
-    const command = active.stroke.finish();
+  /** Moves the far corner of the box in progress to the cell under a pointer position. */
+  const dragBox = (box: ActiveBox, event: PointerEvent): void => {
+    const ray = viewport.pointerRay(event.clientX, event.clientY);
+    if (ray === null) return;
+    // The box writes nothing before the release: the grid is still as the gesture found it.
+    const corner = resolveBoxCorner(box.scene.grid, ray.origin, ray.direction);
+    if (corner === null) return;
+    box.end = corner;
+    store.getState().setBoxPreview(planActiveBox(box));
+  };
+
+  /** Ends the gesture in progress without recording anything more than what is written. */
+  const releaseGesture = (): void => {
     active = null;
     store.getState().setStrokeActive(false);
+    store.getState().setBoxPreview(null);
+  };
+
+  /** Ends the stroke in progress and records it as one command. */
+  const finishStroke = (stroke: ToolStroke): void => {
+    const command = stroke.finish();
+    releaseGesture();
     store.getState().execute(command);
+  };
+
+  /** Ends the box in progress and creates its block as one command. */
+  const finishBox = (box: ActiveBox): void => {
+    releaseGesture();
+    // The scene may have been closed or replaced during the drag.
+    if (currentSession()?.scene !== box.scene) return;
+    const edits = resolveBoxEdits(
+      box.scene,
+      box.activeColor,
+      box.start,
+      box.end,
+      box.symmetry,
+    );
+    if (edits.length > 0) store.getState().execute(createCommand(box.scene.grid, edits));
+  };
+
+  /**
+   * Ends the gesture in progress, if any.
+   *
+   * @param commit - `false` drops a box instead of creating it. A stroke is always
+   *   recorded: its voxels are already written.
+   */
+  const finishGesture = (commit: boolean): void => {
+    if (active === null) return;
+    if (active.kind === 'stroke') finishStroke(active.stroke);
+    else if (commit) finishBox(active);
+    else releaseGesture();
     refreshCursor();
   };
 
@@ -153,32 +264,71 @@ export function attachEditingController(
     if (color !== null) store.getState().setActiveColor(color);
   };
 
+  /** Recolors the region of the voxel under a pointer position, as one command. */
+  const fill = (scene: Scene, activeColor: number, event: PointerEvent): void => {
+    const hit = pick(scene.grid, event.clientX, event.clientY);
+    const edits = resolveFillEdits(scene, activeColor, hit);
+    if (edits.length > 0) store.getState().execute(createCommand(scene.grid, edits));
+  };
+
+  /** Marks a gesture as started and keeps receiving its pointer outside the canvas. */
+  const beginGesture = (gesture: ActiveStroke | ActiveBox): void => {
+    active = gesture;
+    store.getState().setStrokeActive(true);
+    // Keeps the gesture alive, and ends it properly, when the pointer leaves the canvas.
+    canvas.setPointerCapture(gesture.pointerId);
+  };
+
   const onPointerDown = (event: PointerEvent): void => {
     lastPointer = { clientX: event.clientX, clientY: event.clientY };
     if (event.button !== LEFT_BUTTON || active !== null) return;
     const session = currentSession();
     if (session === null) return;
-    const { activeTool, activeColor, editLock } = store.getState();
+    const { scene } = session;
+    const { activeTool, activeColor, symmetry, editLock } = store.getState();
     if (editLock !== null) {
       store.getState().notifyEditRefused();
       return;
     }
     if (event.altKey) {
-      pickColor(session.scene, event);
+      pickColor(scene, event);
       return;
     }
-    const stroke = new ToolStroke(session.scene, activeTool, activeColor);
-    active = { stroke, pointerId: event.pointerId };
-    store.getState().setStrokeActive(true);
-    // Keeps the gesture alive, and ends it properly, when the pointer leaves the canvas.
-    canvas.setPointerCapture(event.pointerId);
-    applyStroke(stroke, event);
+    if (activeTool === 'fill') {
+      fill(scene, activeColor, event);
+      return;
+    }
+    const { pointerId } = event;
+    if (activeTool === 'box') {
+      const hit = pick(scene.grid, event.clientX, event.clientY);
+      const corner = resolveToolEdit(scene, 'add', activeColor, hit);
+      if (corner === null) return;
+      const start = { x: corner.x, y: corner.y, z: corner.z };
+      const box: ActiveBox = {
+        kind: 'box',
+        pointerId,
+        scene,
+        activeColor,
+        symmetry,
+        start,
+        end: start,
+      };
+      beginGesture(box);
+      store.getState().setBoxPreview(planActiveBox(box));
+    } else {
+      const stroke = new ToolStroke(scene, activeTool, activeColor, symmetry);
+      beginGesture({ kind: 'stroke', stroke, pointerId });
+      applyStroke(stroke, event);
+    }
     refreshCursor();
   };
 
   const onPointerMove = (event: PointerEvent): void => {
     lastPointer = { clientX: event.clientX, clientY: event.clientY };
-    if (active?.pointerId === event.pointerId) applyStroke(active.stroke, event);
+    if (active?.pointerId === event.pointerId) {
+      if (active.kind === 'stroke') applyStroke(active.stroke, event);
+      else dragBox(active, event);
+    }
     refreshCursor();
   };
 
@@ -186,8 +336,11 @@ export function attachEditingController(
     lastPointer = { clientX: event.clientX, clientY: event.clientY };
     // Releasing another button (camera) during a gesture must not end it.
     if (active?.pointerId !== event.pointerId) return;
-    if (event.type === 'pointerup' && event.button !== LEFT_BUTTON) return;
-    finishStroke();
+    const released = event.type === 'pointerup';
+    if (released && event.button !== LEFT_BUTTON) return;
+    // The far corner of a box is the cell pointed at the release.
+    if (released && active.kind === 'box') dragBox(active, event);
+    finishGesture(released);
   };
 
   const onPointerLeave = (): void => {
@@ -195,13 +348,21 @@ export function attachEditingController(
     refreshCursor();
   };
 
+  /** Shows the mirror planes of the symmetry setting, when the viewport can draw them. */
+  const showSymmetryPlanes = (symmetry: SymmetryAxes): void => {
+    viewport.setSymmetryPlanes?.(symmetry);
+  };
+
   const unsubscribe = store.subscribe((state, previous) => {
     if (state.revision !== previous.revision) viewport.syncChunks();
-    // A new tool, color, scene, lock or grid content changes what the next click would do.
+    if (state.symmetry !== previous.symmetry) showSymmetryPlanes(state.symmetry);
+    // A new tool, color, symmetry, scene, lock or grid content changes what the next
+    // click would do.
     refreshCursor();
   });
   // The cell under a still pointer changes when the camera moves.
   const stopCameraListener = viewport.onCameraChange(refreshCursor);
+  showSymmetryPlanes(store.getState().symmetry);
 
   canvas.addEventListener('pointerdown', onPointerDown);
   canvas.addEventListener('pointermove', onPointerMove);
@@ -210,7 +371,7 @@ export function attachEditingController(
   canvas.addEventListener('pointerleave', onPointerLeave);
 
   return () => {
-    finishStroke();
+    finishGesture(false);
     unsubscribe();
     stopCameraListener();
     canvas.removeEventListener('pointerdown', onPointerDown);
@@ -221,5 +382,6 @@ export function attachEditingController(
     lastPointer = null;
     shownCursor = '';
     viewport.setCursor(null);
+    showSymmetryPlanes(NO_SYMMETRY);
   };
 }

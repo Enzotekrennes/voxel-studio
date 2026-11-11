@@ -1,5 +1,6 @@
 /**
- * Keyboard shortcuts of the editing state: undo, redo and tool selection.
+ * Keyboard shortcuts of the editing state: undo, redo, tool selection and the symmetry
+ * toggle.
  * Exposes `matchEditingShortcut` (which shortcut a key press is),
  * `attachEditingShortcuts` (listens to key presses and runs them on the editing store)
  * and `isTypingTarget`, shared with the shortcuts of the other features.
@@ -8,16 +9,36 @@
 import type { StoreApi } from 'zustand/vanilla';
 
 import { editingStore, type EditingState } from './editing-store';
+import type { SymmetryAxis } from './symmetry';
 import type { ToolId } from './tools';
 
-/** Key of each tool, from the toolbar of the design: Ajouter, Effacer (supprimer), Peindre. */
-const TOOL_KEYS: Readonly<Record<string, ToolId>> = { a: 'add', e: 'remove', p: 'paint' };
+/**
+ * Key of each tool, from the toolbar of the design: Ajouter, Effacer (supprimer),
+ * Peindre, Boîte, Remplissage.
+ */
+const TOOL_KEYS: Readonly<Record<string, ToolId>> = {
+  a: 'add',
+  e: 'remove',
+  p: 'paint',
+  b: 'box',
+  r: 'fill',
+};
+
+/** Key of the symmetry toggle, from the toolbar of the design. */
+const SYMMETRY_KEY = 's';
+
+/**
+ * Axis the symmetry key toggles: the left-right mirror, the one most models use. The
+ * other axes are reached from the symmetry menu of the interface.
+ */
+const SYMMETRY_KEY_AXIS: SymmetryAxis = 'x';
 
 /** An action of the editing state triggered from the keyboard. */
 export type EditingShortcut =
   | { readonly kind: 'undo' }
   | { readonly kind: 'redo' }
-  | { readonly kind: 'tool'; readonly tool: ToolId };
+  | { readonly kind: 'tool'; readonly tool: ToolId }
+  | { readonly kind: 'symmetry'; readonly axis: SymmetryAxis };
 
 /** The part of a keyboard event that identifies a shortcut. */
 export interface KeyPress {
@@ -35,8 +56,9 @@ export interface KeyPress {
  *
  * @param press - Key and modifiers pressed.
  * @returns Undo for Ctrl+Z; redo for Ctrl+Shift+Z or Ctrl+Y; a tool for A (add),
- *   E (remove) or P (paint) without modifier; `null` for anything else. Letters match in
- *   either case, and Command replaces Ctrl on macOS.
+ *   E (remove), P (paint), B (box) or R (fill) without modifier; the toggle of the
+ *   symmetry on the x axis for S without modifier; `null` for anything else. Letters
+ *   match in either case, and Command replaces Ctrl on macOS.
  */
 export function matchEditingShortcut(press: KeyPress): EditingShortcut | null {
   const key = press.key.toLowerCase();
@@ -48,9 +70,11 @@ export function matchEditingShortcut(press: KeyPress): EditingShortcut | null {
     return null;
   }
 
+  if (press.shiftKey) return null;
+  if (key === SYMMETRY_KEY) return { kind: 'symmetry', axis: SYMMETRY_KEY_AXIS };
   // Object.hasOwn: a key named like an Object.prototype member must not match.
   const tool = Object.hasOwn(TOOL_KEYS, key) ? TOOL_KEYS[key] : undefined;
-  return tool === undefined || press.shiftKey ? null : { kind: 'tool', tool };
+  return tool === undefined ? null : { kind: 'tool', tool };
 }
 
 /**
@@ -78,7 +102,9 @@ export function isTypingTarget(target: EventTarget | null): boolean {
  * @param store - Editing store to act on; the application store by default.
  * @returns A function that stops listening.
  * @remarks A recognized shortcut cancels the default action of the key (the browser's own
- *   undo, for instance). Key presses made in a text field are ignored.
+ *   undo, for instance). Key presses made in a text field are ignored. While the store
+ *   has an editing lock, the tool and symmetry keys change nothing and are reported
+ *   through `notifyEditRefused`, like a click with a tool: the tools are disabled then.
  */
 export function attachEditingShortcuts(
   target: Window | HTMLElement = window,
@@ -92,7 +118,9 @@ export function attachEditingShortcuts(
     const state = store.getState();
     if (shortcut.kind === 'undo') state.undo();
     else if (shortcut.kind === 'redo') state.redo();
-    else state.setActiveTool(shortcut.tool);
+    else if (state.editLock !== null) state.notifyEditRefused();
+    else if (shortcut.kind === 'tool') state.setActiveTool(shortcut.tool);
+    else state.toggleSymmetryAxis(shortcut.axis);
   };
   target.addEventListener('keydown', onKeyDown);
   return () => {

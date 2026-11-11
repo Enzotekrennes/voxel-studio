@@ -1,7 +1,7 @@
 /**
- * Unit tests of the editing store: default tool and color, selection, session opening,
- * commands, undo and redo going through the store with their published state, and the
- * editing lock that refuses them.
+ * Unit tests of the editing store: default tool and color, selection, the symmetry
+ * setting, session opening, commands, undo and redo going through the store with their
+ * published state, and the editing lock that refuses them.
  */
 import { describe, expect, test } from 'vitest';
 
@@ -57,6 +57,76 @@ describe('tool and color', () => {
       expect(store.getState().activeColor).toBe(7);
     },
   );
+});
+
+describe('symmetry', () => {
+  test('is off on every axis in a new store', () => {
+    expect(createEditingStore().getState().symmetry).toEqual({
+      x: false,
+      y: false,
+      z: false,
+    });
+  });
+
+  test('each axis is turned on and off independently', () => {
+    const store = createEditingStore();
+
+    store.getState().setSymmetryAxis('x', true);
+    store.getState().toggleSymmetryAxis('z');
+    expect(store.getState().symmetry).toEqual({ x: true, y: false, z: true });
+
+    store.getState().toggleSymmetryAxis('x');
+    store.getState().setSymmetryAxis('y', true);
+    expect(store.getState().symmetry).toEqual({ x: false, y: true, z: true });
+  });
+
+  test('setting an axis to the value it has publishes nothing', () => {
+    const store = createEditingStore();
+    let notifications = 0;
+    store.subscribe(() => {
+      notifications += 1;
+    });
+
+    store.getState().setSymmetryAxis('y', false);
+
+    expect(notifications).toBe(0);
+  });
+
+  test('is kept when another scene is opened, and can change while editing is locked', () => {
+    const { store } = storeWithScene();
+    store.getState().setSymmetryAxis('x', true);
+
+    store.getState().openScene(createScene({ x: 4, y: 4, z: 4 }));
+    store.getState().setEditLock({ code: 'test/locked', reason: 'Locked by the test.' });
+    store.getState().setSymmetryAxis('z', true);
+
+    expect(store.getState().symmetry).toEqual({ x: true, y: false, z: true });
+  });
+});
+
+describe('box preview', () => {
+  const PLAN = {
+    region: { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 0, z: 2 } },
+    mirrors: [],
+    size: { x: 2, y: 1, z: 3 },
+    cellCount: 6,
+    exceedsLimit: false,
+  };
+
+  test('is published for the interface and dropped when the scene changes', () => {
+    const { store } = storeWithScene();
+    expect(store.getState().boxPreview).toBeNull();
+
+    store.getState().setBoxPreview(PLAN);
+    expect(store.getState().boxPreview).toBe(PLAN);
+
+    store.getState().openScene(createScene({ x: 4, y: 4, z: 4 }));
+    expect(store.getState().boxPreview).toBeNull();
+
+    store.getState().setBoxPreview(PLAN);
+    store.getState().closeScene();
+    expect(store.getState().boxPreview).toBeNull();
+  });
 });
 
 describe('session', () => {

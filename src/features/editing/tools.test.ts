@@ -1,18 +1,21 @@
 /**
  * Unit tests of the editing tools: what Add, Remove and Paint do to the cell a ray points
- * at, the cases they ignore, the hover cursor, a drag gesture grouped into a single
- * command that undoes and redoes as a whole, and the color picker.
+ * at, the cases they ignore, the hover cursor of every tool, a drag gesture grouped into
+ * a single command that undoes and redoes as a whole, the mirror cells edited with it
+ * when symmetry is on, and the color picker.
  */
 import { describe, expect, test } from 'vitest';
 
 import { CommandHistory, EMPTY_VOXEL, createScene, type Scene } from '../scene';
 
 import { castRay, type RayHit, type RayTarget } from './ray';
+import { NO_SYMMETRY } from './symmetry';
 import {
   ToolStroke,
   resolvePickedColor,
   resolveToolCursor,
   resolveToolEdit,
+  resolveToolEdits,
 } from './tools';
 
 /**
@@ -148,11 +151,13 @@ describe('hover cursor', () => {
       cell: { x: 8, y: 1, z: 8 },
       fillColor: 9,
       outline: 'default',
+      mirrors: [],
     });
     expect(resolveToolCursor(scene, 'add', 9, pickFromAbove(scene.grid, 1, 1))).toEqual({
       cell: { x: 1, y: 0, z: 1 },
       fillColor: 9,
       outline: 'default',
+      mirrors: [],
     });
   });
 
@@ -171,7 +176,12 @@ describe('hover cursor', () => {
 
     expect(
       resolveToolCursor(scene, 'remove', 9, pickFromAbove(scene.grid, 8, 8)),
-    ).toEqual({ cell: { x: 8, y: 0, z: 8 }, fillColor: null, outline: 'delete' });
+    ).toEqual({
+      cell: { x: 8, y: 0, z: 8 },
+      fillColor: null,
+      outline: 'delete',
+      mirrors: [],
+    });
     expect(
       resolveToolCursor(scene, 'remove', 9, pickFromAbove(scene.grid, 1, 1)),
     ).toBeNull();
@@ -185,11 +195,207 @@ describe('hover cursor', () => {
         cell: { x: 8, y: 0, z: 8 },
         fillColor: 9,
         outline: 'default',
+        mirrors: [],
       },
     );
     expect(
       resolveToolCursor(scene, 'paint', 9, pickFromAbove(scene.grid, 1, 1)),
     ).toBeNull();
+  });
+
+  test('Box shows where its first corner would go, as Add does', () => {
+    const scene = sceneWithOneVoxel();
+
+    expect(resolveToolCursor(scene, 'box', 9, pickFromAbove(scene.grid, 8, 8))).toEqual(
+      resolveToolCursor(scene, 'add', 9, pickFromAbove(scene.grid, 8, 8)),
+    );
+    expect(
+      resolveToolCursor(scene, 'box', 9, pickFromAbove(scene.grid, 1, 1))?.cell,
+    ).toEqual({ x: 1, y: 0, z: 1 });
+  });
+
+  test('Fill previews the active color over the pointed voxel, never mirrored', () => {
+    const scene = sceneWithOneVoxel();
+    scene.grid.setVoxel(7, 0, 8, 5, 1);
+    const mirrored = { ...NO_SYMMETRY, x: true };
+
+    expect(
+      resolveToolCursor(scene, 'fill', 9, pickFromAbove(scene.grid, 8, 8), mirrored),
+    ).toEqual({
+      cell: { x: 8, y: 0, z: 8 },
+      fillColor: 9,
+      outline: 'default',
+      mirrors: [],
+    });
+    expect(
+      resolveToolCursor(scene, 'fill', 9, pickFromAbove(scene.grid, 1, 1)),
+    ).toBeNull();
+  });
+
+  test('with symmetry, lists the mirror cells the click would also act on', () => {
+    const scene = sceneWithOneVoxel();
+    scene.grid.setVoxel(7, 0, 8, 5, 1);
+    const mirrored = { ...NO_SYMMETRY, x: true };
+
+    // Add on the ground: the mirror cell is empty too.
+    expect(
+      resolveToolCursor(scene, 'add', 9, pickFromAbove(scene.grid, 2, 3), mirrored)
+        ?.mirrors,
+    ).toEqual([{ x: 13, y: 0, z: 3 }]);
+    // Add next to the voxel at (7, 0, 8): its mirror cell (9, 0, 8) is empty.
+    expect(
+      resolveToolCursor(scene, 'add', 9, pickFromAbove(scene.grid, 6, 8), mirrored)
+        ?.mirrors,
+    ).toEqual([{ x: 9, y: 0, z: 8 }]);
+    // Add where the mirror cell is filled: nothing would be added there.
+    scene.grid.setVoxel(13, 0, 3, 5, 1);
+    expect(
+      resolveToolCursor(scene, 'add', 9, pickFromAbove(scene.grid, 2, 3), mirrored)
+        ?.mirrors,
+    ).toEqual([]);
+    // Remove and Paint: only mirror cells that hold a voxel.
+    expect(
+      resolveToolCursor(scene, 'remove', 9, pickFromAbove(scene.grid, 8, 8), mirrored)
+        ?.mirrors,
+    ).toEqual([{ x: 7, y: 0, z: 8 }]);
+    scene.grid.setVoxel(4, 0, 4, 5, 1);
+    expect(
+      resolveToolCursor(scene, 'paint', 9, pickFromAbove(scene.grid, 4, 4), mirrored)
+        ?.mirrors,
+    ).toEqual([]);
+  });
+});
+
+describe('symmetry', () => {
+  test.each([
+    ['x', { x: 13, y: 0, z: 13 }],
+    ['y', { x: 2, y: 15, z: 13 }],
+    ['z', { x: 2, y: 0, z: 2 }],
+  ] as const)('Add on the %s axis also places the mirror voxel', (axis, mirror) => {
+    const scene = sceneWithOneVoxel();
+
+    const edits = resolveToolEdits(scene, 'add', 9, pickFromAbove(scene.grid, 2, 13), {
+      ...NO_SYMMETRY,
+      [axis]: true,
+    });
+
+    expect(edits).toEqual([
+      { x: 2, y: 0, z: 13, color: 9, step: 3 },
+      { ...mirror, color: 9, step: 3 },
+    ]);
+  });
+
+  test('two axes place four voxels, three axes eight', () => {
+    const scene = sceneWithOneVoxel();
+    const hit = pickFromAbove(scene.grid, 2, 13);
+
+    const two = resolveToolEdits(scene, 'add', 9, hit, { x: true, y: false, z: true });
+    const three = resolveToolEdits(scene, 'add', 9, hit, { x: true, y: true, z: true });
+
+    expect(two).toHaveLength(4);
+    expect(two).toEqual(
+      expect.arrayContaining([
+        { x: 2, y: 0, z: 13, color: 9, step: 3 },
+        { x: 13, y: 0, z: 13, color: 9, step: 3 },
+        { x: 2, y: 0, z: 2, color: 9, step: 3 },
+        { x: 13, y: 0, z: 2, color: 9, step: 3 },
+      ]),
+    );
+    expect(three).toHaveLength(8);
+    expect(three).toContainEqual({ x: 13, y: 15, z: 2, color: 9, step: 3 });
+  });
+
+  test('a cell on the mirror plane is edited once', () => {
+    const scene = createScene({ x: 15, y: 8, z: 15 });
+
+    const edits = resolveToolEdits(scene, 'add', 9, pickFromAbove(scene.grid, 7, 4), {
+      ...NO_SYMMETRY,
+      x: true,
+    });
+
+    expect(edits).toEqual([{ x: 7, y: 0, z: 4, color: 9, step: 1 }]);
+  });
+
+  test('without symmetry, gives the edit of the pointed cell alone', () => {
+    const scene = sceneWithOneVoxel();
+    const hit = pickFromAbove(scene.grid, 2, 13);
+
+    expect(resolveToolEdits(scene, 'add', 9, hit, NO_SYMMETRY)).toEqual([
+      resolveToolEdit(scene, 'add', 9, hit),
+    ]);
+    expect(resolveToolEdits(scene, 'add', 9, null, NO_SYMMETRY)).toEqual([]);
+  });
+
+  test('a mirrored Add stroke is one command: undo removes the voxel and its mirror', () => {
+    const scene = sceneWithOneVoxel();
+    const history = new CommandHistory(scene.grid);
+    const stroke = new ToolStroke(scene, 'add', 9, { ...NO_SYMMETRY, x: true });
+
+    expect(stroke.apply(pickFromAbove(stroke, 2, 3))).toBe(true);
+    expect(stroke.apply(pickFromAbove(stroke, 3, 3))).toBe(true);
+    history.execute(stroke.finish());
+
+    expect(scene.grid.getVoxel(2, 0, 3)).toEqual({ color: 9, step: 3 });
+    expect(scene.grid.getVoxel(13, 0, 3)).toEqual({ color: 9, step: 3 });
+    expect(scene.grid.getVoxel(12, 0, 3)).toEqual({ color: 9, step: 3 });
+    expect(scene.grid.voxelCount).toBe(5);
+
+    expect(history.undo()).toBe(true);
+    expect(scene.grid.voxelCount).toBe(1);
+    expect(history.canUndo).toBe(false);
+
+    expect(history.redo()).toBe(true);
+    expect(scene.grid.voxelCount).toBe(5);
+  });
+
+  test('a stroke that reaches a cell and later its mirror edits each once', () => {
+    const scene = sceneWithOneVoxel();
+    const stroke = new ToolStroke(scene, 'add', 9, { ...NO_SYMMETRY, x: true });
+
+    expect(stroke.apply(pickFromAbove(stroke, 2, 3))).toBe(true);
+    // The mirror cell was written by the first step; the stroke still sees the ground.
+    expect(stroke.apply(pickFromAbove(stroke, 13, 3))).toBe(false);
+
+    expect(scene.grid.voxelCount).toBe(3);
+    expect(stroke.finish().changes).toHaveLength(2);
+  });
+
+  test('Add leaves a mirror cell that is already filled as it is', () => {
+    const scene = sceneWithOneVoxel();
+    scene.grid.setVoxel(13, 0, 3, 5, 1);
+    const stroke = new ToolStroke(scene, 'add', 9, { ...NO_SYMMETRY, x: true });
+
+    stroke.apply(pickFromAbove(stroke, 2, 3));
+
+    expect(scene.grid.getVoxel(2, 0, 3)).toEqual({ color: 9, step: 3 });
+    expect(scene.grid.getVoxel(13, 0, 3)).toEqual({ color: 5, step: 1 });
+    expect(stroke.finish().changes).toHaveLength(1);
+  });
+
+  test('Remove empties the pointed voxel and its mirror, in one command', () => {
+    const scene = sceneWithOneVoxel();
+    scene.grid.setVoxel(7, 0, 8, 6, 2);
+    const history = new CommandHistory(scene.grid);
+    const stroke = new ToolStroke(scene, 'remove', 9, { ...NO_SYMMETRY, x: true });
+
+    stroke.apply(pickFromAbove(stroke, 8, 8));
+    history.execute(stroke.finish());
+    expect(scene.grid.voxelCount).toBe(0);
+
+    history.undo();
+    expect(scene.grid.getVoxel(8, 0, 8)).toEqual({ color: 5, step: 1 });
+    expect(scene.grid.getVoxel(7, 0, 8)).toEqual({ color: 6, step: 2 });
+  });
+
+  test('Paint recolors the mirror voxel and keeps the step of each', () => {
+    const scene = sceneWithOneVoxel();
+    scene.grid.setVoxel(7, 0, 8, 6, 2);
+    const stroke = new ToolStroke(scene, 'paint', 9, { ...NO_SYMMETRY, x: true });
+
+    stroke.apply(pickFromAbove(stroke, 8, 8));
+
+    expect(scene.grid.getVoxel(8, 0, 8)).toEqual({ color: 9, step: 1 });
+    expect(scene.grid.getVoxel(7, 0, 8)).toEqual({ color: 9, step: 2 });
   });
 });
 

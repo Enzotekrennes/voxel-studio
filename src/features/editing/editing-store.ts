@@ -1,6 +1,7 @@
 /**
  * Editing state shared by the interface and the viewport: the scene being edited with
- * its undo/redo history, the active tool, the active color and the editing lock.
+ * its undo/redo history, the active tool, the active color, the symmetry setting, the
+ * preview of the box being dragged and the editing lock.
  * Exposes the application store (`editingStore`), its React hook (`useEditingStore`) and
  * `createEditingStore` for isolated instances in tests. The store holds no tool logic
  * (see `tools.ts`) and no step rules; it is the one place through which commands, undo
@@ -13,6 +14,8 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 
 import { CommandHistory, MAX_COLOR_INDEX, type Command, type Scene } from '../scene';
 
+import type { BoxPlan } from './box';
+import { NO_SYMMETRY, type SymmetryAxes, type SymmetryAxis } from './symmetry';
 import type { ToolId } from './tools';
 
 /** Tool selected when the editor opens: building starts by placing voxels. */
@@ -52,8 +55,20 @@ export interface EditingState {
   readonly session: EditingSession | null;
   /** Tool the left mouse button drives. */
   readonly activeTool: ToolId;
-  /** Color index used by the Add and Paint tools, 1 to 255. */
+  /** Color index used by the Add, Paint, Box and Fill tools, 1 to 255. */
   readonly activeColor: number;
+  /**
+   * Axes whose mirror is on. While an axis is on, Add, Remove, Paint and Box also act on
+   * the mirror image of each cell across the center plane of the grid on that axis; with
+   * several axes, on every combination. Fill is never mirrored. All off by default.
+   */
+  readonly symmetry: SymmetryAxes;
+  /**
+   * Block the Box tool would create if the button were released now, or `null` when no
+   * box is being dragged or the block lies entirely outside the grid. Written by the
+   * pointer controller; the interface reads it to show the dimensions of the box.
+   */
+  readonly boxPreview: BoxPlan | null;
   /** Whether there is a command to undo. */
   readonly canUndo: boolean;
   /** Whether there is an undone command to redo. */
@@ -86,8 +101,8 @@ export interface EditingState {
    * Makes a scene the one being edited, with an empty history.
    *
    * @param scene - Scene to edit. The store keeps this object; it does not copy it.
-   * @remarks Replaces the previous session and its history; keeps the active tool and
-   *   color; increments `revision`.
+   * @remarks Replaces the previous session and its history; keeps the active tool, the
+   *   active color and the symmetry setting; increments `revision`.
    */
   openScene(scene: Scene): void;
 
@@ -113,6 +128,31 @@ export interface EditingState {
    *   is left unchanged.
    */
   setActiveColor(color: number): void;
+
+  /**
+   * Turns the mirror of one axis on or off; the other axes are left as they are.
+   *
+   * @param axis - Axis the mirror plane is perpendicular to.
+   * @param enabled - `true` to mirror edits on that axis from the next gesture on.
+   * @remarks Allowed while editing is locked: it is a setting, not an edit. A gesture in
+   *   progress keeps the symmetry it started with.
+   */
+  setSymmetryAxis(axis: SymmetryAxis, enabled: boolean): void;
+
+  /**
+   * Inverts the mirror of one axis; see `setSymmetryAxis`.
+   *
+   * @param axis - Axis the mirror plane is perpendicular to.
+   */
+  toggleSymmetryAxis(axis: SymmetryAxis): void;
+
+  /**
+   * Publishes the block the Box tool is about to create; see `boxPreview`. Called by the
+   * pointer controller only.
+   *
+   * @param plan - Block under the drag, or `null` when there is none.
+   */
+  setBoxPreview(plan: BoxPlan | null): void;
 
   /**
    * Marks the start or the end of a tool gesture; see `strokeActive`.
@@ -173,7 +213,7 @@ export interface EditingState {
 
 /**
  * Creates an independent editing store, with no scene open, the default tool, the
- * default color and editing unlocked. The application uses the shared {@link editingStore}; tests create
+ * default color, symmetry off and editing unlocked. The application uses the shared {@link editingStore}; tests create
  * their own.
  *
  * @returns The store.
@@ -200,6 +240,8 @@ export function createEditingStore(): StoreApi<EditingState> {
       session: null,
       activeTool: DEFAULT_TOOL,
       activeColor: DEFAULT_ACTIVE_COLOR,
+      symmetry: NO_SYMMETRY,
+      boxPreview: null,
       canUndo: false,
       canRedo: false,
       strokeActive: false,
@@ -213,6 +255,7 @@ export function createEditingStore(): StoreApi<EditingState> {
           canUndo: false,
           canRedo: false,
           strokeActive: false,
+          boxPreview: null,
           revision: state.revision + 1,
         }));
       },
@@ -223,6 +266,7 @@ export function createEditingStore(): StoreApi<EditingState> {
           canUndo: false,
           canRedo: false,
           strokeActive: false,
+          boxPreview: null,
           revision: state.revision + 1,
         }));
       },
@@ -238,6 +282,19 @@ export function createEditingStore(): StoreApi<EditingState> {
           );
         }
         set({ activeColor: color });
+      },
+
+      setSymmetryAxis(axis, enabled) {
+        if (get().symmetry[axis] === enabled) return;
+        set((state) => ({ symmetry: { ...state.symmetry, [axis]: enabled } }));
+      },
+
+      toggleSymmetryAxis(axis) {
+        get().setSymmetryAxis(axis, !get().symmetry[axis]);
+      },
+
+      setBoxPreview(plan) {
+        if (get().boxPreview !== plan) set({ boxPreview: plan });
       },
 
       setStrokeActive(active) {

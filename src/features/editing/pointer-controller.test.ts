@@ -2,11 +2,13 @@
  * Tests of the pointer controller against a stand-in viewport seen from above: clicks
  * drive the active tool, a drag is one undoable command, the viewport is refreshed after
  * each change, the hover cursor follows the pointer, the active tool and the camera,
- * Alt + click picks a color, and an editing lock refuses clicks and hides the cursor.
+ * Alt + click picks a color, an editing lock refuses clicks and hides the cursor, the Box
+ * tool spans a block previewed during the drag and created at the release, the Fill tool
+ * recolors a region in one click, and symmetry mirrors edits, cursor and planes.
  */
 import { describe, expect, test, vi } from 'vitest';
 
-import { createScene, type Scene } from '../scene';
+import { createScene, setSceneSteps, type Scene } from '../scene';
 
 import { createEditingStore } from './editing-store';
 import { attachEditingController, type EditingViewport } from './pointer-controller';
@@ -18,6 +20,9 @@ interface Setup {
   readonly viewport: EditingViewport;
   readonly setCursor: ReturnType<typeof vi.fn<EditingViewport['setCursor']>>;
   readonly syncChunks: ReturnType<typeof vi.fn<EditingViewport['syncChunks']>>;
+  readonly setSymmetryPlanes: ReturnType<
+    typeof vi.fn<NonNullable<EditingViewport['setSymmetryPlanes']>>
+  >;
   /**
    * Moves the stand-in camera sideways and notifies the controller.
    *
@@ -46,6 +51,7 @@ function setup(): Setup {
   canvas.setPointerCapture = vi.fn();
   const setCursor = vi.fn<EditingViewport['setCursor']>();
   const syncChunks = vi.fn<EditingViewport['syncChunks']>();
+  const setSymmetryPlanes = vi.fn<NonNullable<EditingViewport['setSymmetryPlanes']>>();
   let cameraOffsetX = 0;
   const cameraListeners = new Set<() => void>();
   const viewport: EditingViewport = {
@@ -56,6 +62,7 @@ function setup(): Setup {
       direction: { x: 0, y: -1, z: 0 },
     }),
     setCursor,
+    setSymmetryPlanes,
     syncChunks,
     onCameraChange: (listener) => {
       cameraListeners.add(listener);
@@ -67,7 +74,16 @@ function setup(): Setup {
     for (const listener of cameraListeners) listener();
   };
   const detach = attachEditingController(viewport, store);
-  return { store, scene, viewport, setCursor, syncChunks, moveCamera, detach };
+  return {
+    store,
+    scene,
+    viewport,
+    setCursor,
+    syncChunks,
+    setSymmetryPlanes,
+    moveCamera,
+    detach,
+  };
 }
 
 /**
@@ -425,5 +441,324 @@ describe('camera moves', () => {
     moveCamera(4);
 
     expect(setCursor).not.toHaveBeenCalled();
+  });
+});
+
+describe('box', () => {
+  test('a drag between two corners creates a solid block at the release, as one command', () => {
+    const { store, scene, viewport } = setup();
+    setSceneSteps(scene, 2, 2);
+    store.getState().setActiveTool('box');
+
+    pointer(viewport, 'pointerdown', 1, 1);
+    expect(store.getState().strokeActive).toBe(true);
+    pointer(viewport, 'pointermove', 3, 2);
+    // Nothing is written before the release.
+    expect(scene.grid.voxelCount).toBe(1);
+    pointer(viewport, 'pointerup', 3, 2);
+
+    expect(store.getState().strokeActive).toBe(false);
+    expect(scene.grid.voxelCount).toBe(1 + 3 * 2);
+    for (const [x, z] of [
+      [1, 1],
+      [2, 1],
+      [3, 1],
+      [1, 2],
+      [2, 2],
+      [3, 2],
+    ] as const) {
+      expect(scene.grid.getVoxel(x, 0, z)).toEqual({ color: 9, step: 2 });
+    }
+
+    expect(store.getState().undo()).toBe(true);
+    expect(scene.grid.voxelCount).toBe(1);
+    expect(store.getState().canUndo).toBe(false);
+  });
+
+  test('the far corner is the cell pointed at the release, without a move before it', () => {
+    const { store, scene, viewport } = setup();
+    store.getState().setActiveTool('box');
+
+    pointer(viewport, 'pointerdown', 1, 1);
+    pointer(viewport, 'pointerup', 2, 4);
+
+    expect(scene.grid.voxelCount).toBe(1 + 2 * 4);
+  });
+
+  test('releasing on top of a voxel raises the block and keeps that voxel as it is', () => {
+    const { store, scene, viewport } = setup();
+    store.getState().setActiveTool('box');
+
+    pointer(viewport, 'pointerdown', 6, 8);
+    pointer(viewport, 'pointermove', 8, 8);
+    pointer(viewport, 'pointerup', 8, 8);
+
+    // x 6 to 8, y 0 to 1: six cells, one of them already filled.
+    expect(scene.grid.voxelCount).toBe(6);
+    expect(scene.grid.getVoxel(8, 0, 8)).toEqual({ color: 5, step: 1 });
+    expect(scene.grid.getVoxel(6, 1, 8)).toEqual({ color: 9, step: 1 });
+    store.getState().undo();
+    expect(scene.grid.voxelCount).toBe(1);
+    expect(scene.grid.getVoxel(8, 0, 8)).toEqual({ color: 5, step: 1 });
+  });
+
+  test('a drag past the edge of the grid creates the part inside it, without error', () => {
+    const { store, scene, viewport } = setup();
+    store.getState().setActiveTool('box');
+
+    pointer(viewport, 'pointerdown', 14, 14);
+    pointer(viewport, 'pointermove', 40, 20);
+    pointer(viewport, 'pointerup', 40, 20);
+
+    expect(scene.grid.voxelCount).toBe(1 + 2 * 2);
+    expect(scene.grid.getColor(15, 0, 15)).toBe(9);
+  });
+
+  test('the block is previewed during the drag, in the viewport and in the store', () => {
+    const { store, scene, viewport, setCursor } = setup();
+    store.getState().setActiveTool('box');
+
+    pointer(viewport, 'pointerdown', 1, 1);
+    expect(setCursor).toHaveBeenLastCalledWith({
+      cell: { x: 1, y: 0, z: 1 },
+      size: { x: 1, y: 1, z: 1 },
+      fill: scene.palette.getColor(9),
+      outline: 'default',
+    });
+
+    pointer(viewport, 'pointermove', 3, 2);
+    expect(setCursor).toHaveBeenLastCalledWith({
+      cell: { x: 1, y: 0, z: 1 },
+      size: { x: 3, y: 1, z: 2 },
+      fill: scene.palette.getColor(9),
+      outline: 'default',
+    });
+    expect(store.getState().boxPreview).toMatchObject({
+      size: { x: 3, y: 1, z: 2 },
+      cellCount: 6,
+      exceedsLimit: false,
+    });
+
+    pointer(viewport, 'pointerup', 3, 2);
+    expect(store.getState().boxPreview).toBeNull();
+    // Back to the hover cursor: the first corner of the next box, on top of the block.
+    expect(setCursor).toHaveBeenLastCalledWith({
+      cell: { x: 3, y: 1, z: 2 },
+      fill: scene.palette.getColor(9),
+      outline: 'default',
+    });
+  });
+
+  test('a cancelled pointer drops the box', () => {
+    const { store, scene, viewport } = setup();
+    store.getState().setActiveTool('box');
+
+    pointer(viewport, 'pointerdown', 1, 1);
+    pointer(viewport, 'pointermove', 3, 2);
+    pointer(viewport, 'pointercancel', 3, 2);
+
+    expect(scene.grid.voxelCount).toBe(1);
+    expect(store.getState().strokeActive).toBe(false);
+    expect(store.getState().boxPreview).toBeNull();
+    expect(store.getState().canUndo).toBe(false);
+  });
+
+  test('detaching during a drag drops the box', () => {
+    const { store, scene, viewport, detach } = setup();
+    store.getState().setActiveTool('box');
+
+    pointer(viewport, 'pointerdown', 1, 1);
+    pointer(viewport, 'pointermove', 3, 2);
+    detach();
+
+    expect(scene.grid.voxelCount).toBe(1);
+    expect(store.getState().strokeActive).toBe(false);
+    expect(store.getState().boxPreview).toBeNull();
+  });
+
+  test('with symmetry, the mirror block is previewed and created in the same command', () => {
+    const { store, scene, viewport, setCursor } = setup();
+    store.getState().setActiveTool('box');
+    store.getState().setSymmetryAxis('x', true);
+
+    pointer(viewport, 'pointerdown', 1, 1);
+    pointer(viewport, 'pointermove', 2, 2);
+    expect(setCursor).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        cell: { x: 1, y: 0, z: 1 },
+        size: { x: 2, y: 1, z: 2 },
+        mirrors: [{ x: 13, y: 0, z: 1 }],
+      }),
+    );
+    pointer(viewport, 'pointerup', 2, 2);
+
+    expect(scene.grid.voxelCount).toBe(1 + 4 + 4);
+    expect(scene.grid.getColor(14, 0, 2)).toBe(9);
+    store.getState().undo();
+    expect(scene.grid.voxelCount).toBe(1);
+  });
+
+  test('a press edits nothing while editing is locked', () => {
+    const { store, scene, viewport } = setup();
+    store.getState().setActiveTool('box');
+    store.getState().setEditLock({ code: 'test/locked', reason: 'Locked by the test.' });
+
+    pointer(viewport, 'pointerdown', 1, 1);
+    pointer(viewport, 'pointermove', 3, 2);
+    pointer(viewport, 'pointerup', 3, 2);
+
+    expect(scene.grid.voxelCount).toBe(1);
+    expect(store.getState().strokeActive).toBe(false);
+    expect(store.getState().boxPreview).toBeNull();
+    expect(store.getState().refusedEditCount).toBe(1);
+  });
+});
+
+describe('fill', () => {
+  test('a click recolors the region of the pointed voxel, as one command', () => {
+    const { store, scene, viewport, syncChunks } = setup();
+    scene.grid.setVoxel(9, 0, 8, 5, 1);
+    scene.grid.setVoxel(12, 0, 12, 5, 1);
+    store.getState().setActiveTool('fill');
+    syncChunks.mockClear();
+
+    pointer(viewport, 'pointerdown', 8, 8);
+    expect(scene.grid.getColor(8, 0, 8)).toBe(9);
+    expect(scene.grid.getColor(9, 0, 8)).toBe(9);
+    expect(scene.grid.getColor(12, 0, 12)).toBe(5);
+    expect(syncChunks).toHaveBeenCalled();
+    expect(store.getState().strokeActive).toBe(false);
+    pointer(viewport, 'pointerup', 8, 8);
+
+    expect(store.getState().undo()).toBe(true);
+    expect(scene.grid.getColor(8, 0, 8)).toBe(5);
+    expect(scene.grid.getColor(9, 0, 8)).toBe(5);
+    expect(store.getState().canUndo).toBe(false);
+  });
+
+  test('is not mirrored by the symmetry setting', () => {
+    const { store, scene, viewport } = setup();
+    scene.grid.setVoxel(7, 0, 8, 6, 1);
+    store.getState().setActiveTool('fill');
+    store.getState().setSymmetryAxis('x', true);
+
+    pointer(viewport, 'pointerdown', 8, 8);
+    pointer(viewport, 'pointerup', 8, 8);
+
+    expect(scene.grid.getColor(8, 0, 8)).toBe(9);
+    expect(scene.grid.getColor(7, 0, 8)).toBe(6);
+  });
+
+  test('a click on the ground, or on a voxel of the active color, records nothing', () => {
+    const { store, viewport } = setup();
+    store.getState().setActiveTool('fill');
+
+    pointer(viewport, 'pointerdown', 2, 3);
+    pointer(viewport, 'pointerup', 2, 3);
+    store.getState().setActiveColor(5);
+    pointer(viewport, 'pointerdown', 8, 8);
+    pointer(viewport, 'pointerup', 8, 8);
+
+    expect(store.getState().canUndo).toBe(false);
+  });
+
+  test('a click edits nothing while editing is locked', () => {
+    const { store, scene, viewport } = setup();
+    store.getState().setActiveTool('fill');
+    store.getState().setEditLock({ code: 'test/locked', reason: 'Locked by the test.' });
+
+    pointer(viewport, 'pointerdown', 8, 8);
+
+    expect(scene.grid.getColor(8, 0, 8)).toBe(5);
+    expect(store.getState().refusedEditCount).toBe(1);
+  });
+});
+
+describe('symmetry', () => {
+  test('a click with Add also places the mirror voxel, and undo removes both', () => {
+    const { store, scene, viewport } = setup();
+    store.getState().setSymmetryAxis('x', true);
+
+    pointer(viewport, 'pointerdown', 2, 3);
+    pointer(viewport, 'pointerup', 2, 3);
+
+    expect(scene.grid.getVoxel(2, 0, 3)).toEqual({ color: 9, step: 1 });
+    expect(scene.grid.getVoxel(13, 0, 3)).toEqual({ color: 9, step: 1 });
+    expect(scene.grid.voxelCount).toBe(3);
+
+    expect(store.getState().undo()).toBe(true);
+    expect(scene.grid.voxelCount).toBe(1);
+    expect(store.getState().canUndo).toBe(false);
+  });
+
+  test('axes combine: x and z place four voxels', () => {
+    const { store, scene, viewport } = setup();
+    store.getState().setSymmetryAxis('x', true);
+    store.getState().setSymmetryAxis('z', true);
+
+    pointer(viewport, 'pointerdown', 2, 3);
+    pointer(viewport, 'pointerup', 2, 3);
+
+    expect(scene.grid.voxelCount).toBe(5);
+    expect(scene.grid.getColor(13, 0, 12)).toBe(9);
+  });
+
+  test('a stroke keeps the symmetry it started with', () => {
+    const { store, scene, viewport } = setup();
+
+    pointer(viewport, 'pointerdown', 2, 3);
+    store.getState().setSymmetryAxis('x', true);
+    pointer(viewport, 'pointermove', 3, 3);
+    pointer(viewport, 'pointerup', 3, 3);
+
+    expect(scene.grid.voxelCount).toBe(3);
+    expect(scene.grid.getColor(12, 0, 3)).toBe(0);
+  });
+
+  test('the hover cursor shows the mirror cells', () => {
+    const { store, scene, viewport, setCursor } = setup();
+    pointer(viewport, 'pointermove', 2, 3);
+
+    store.getState().setSymmetryAxis('x', true);
+
+    expect(setCursor).toHaveBeenLastCalledWith({
+      cell: { x: 2, y: 0, z: 3 },
+      fill: scene.palette.getColor(9),
+      outline: 'default',
+      mirrors: [{ x: 13, y: 0, z: 3 }],
+    });
+  });
+
+  test('the viewport shows the mirror planes of the active axes', () => {
+    const { store, setSymmetryPlanes, detach } = setup();
+    expect(setSymmetryPlanes).toHaveBeenLastCalledWith({ x: false, y: false, z: false });
+
+    store.getState().setSymmetryAxis('x', true);
+    expect(setSymmetryPlanes).toHaveBeenLastCalledWith({ x: true, y: false, z: false });
+    store.getState().setSymmetryAxis('z', true);
+    expect(setSymmetryPlanes).toHaveBeenLastCalledWith({ x: true, y: false, z: true });
+
+    detach();
+    expect(setSymmetryPlanes).toHaveBeenLastCalledWith({ x: false, y: false, z: false });
+  });
+
+  test('a viewport that cannot draw the planes still mirrors the edits', () => {
+    const { store, scene, viewport, detach } = setup();
+    detach();
+    const plainViewport: EditingViewport = {
+      scene: viewport.scene,
+      canvas: viewport.canvas,
+      pointerRay: (clientX, clientY) => viewport.pointerRay(clientX, clientY),
+      setCursor: () => undefined,
+      syncChunks: () => undefined,
+      onCameraChange: () => () => undefined,
+    };
+    attachEditingController(plainViewport, store);
+
+    store.getState().setSymmetryAxis('x', true);
+    pointer(plainViewport, 'pointerdown', 2, 3);
+    pointer(plainViewport, 'pointerup', 2, 3);
+
+    expect(scene.grid.voxelCount).toBe(3);
   });
 });

@@ -1,6 +1,7 @@
 /**
- * Unit tests of the editing shortcuts: which key presses are shortcuts, and their effect
- * on the editing store when listened to.
+ * Unit tests of the editing shortcuts: which key presses are shortcuts, their effect on
+ * the editing store when listened to, and the tool and symmetry keys refused while
+ * editing is locked.
  */
 import { describe, expect, test } from 'vitest';
 
@@ -44,13 +45,26 @@ describe('recognizing shortcuts', () => {
     ['a', 'add'],
     ['E', 'remove'],
     ['p', 'paint'],
+    ['b', 'box'],
+    ['B', 'box'],
+    ['r', 'fill'],
   ] as const)('%s alone selects the tool %s', (key, tool) => {
     expect(matchEditingShortcut(press(key))).toEqual({ kind: 'tool', tool });
   });
 
+  test('S alone toggles the symmetry on the x axis', () => {
+    expect(matchEditingShortcut(press('s'))).toEqual({ kind: 'symmetry', axis: 'x' });
+    expect(matchEditingShortcut(press('S'))).toEqual({ kind: 'symmetry', axis: 'x' });
+    // Ctrl+S saves the scene: it belongs to another feature.
+    expect(matchEditingShortcut(press('s', { ctrlKey: true }))).toBeNull();
+    expect(matchEditingShortcut(press('s', { shiftKey: true }))).toBeNull();
+  });
+
   test('other keys and other modifier combinations are not shortcuts', () => {
     expect(matchEditingShortcut(press('z'))).toBeNull();
-    expect(matchEditingShortcut(press('b'))).toBeNull();
+    expect(matchEditingShortcut(press('x'))).toBeNull();
+    expect(matchEditingShortcut(press('b', { ctrlKey: true }))).toBeNull();
+    expect(matchEditingShortcut(press('r', { shiftKey: true }))).toBeNull();
     expect(matchEditingShortcut(press('a', { ctrlKey: true }))).toBeNull();
     expect(matchEditingShortcut(press('a', { shiftKey: true }))).toBeNull();
     expect(matchEditingShortcut(press('z', { ctrlKey: true, altKey: true }))).toBeNull();
@@ -108,6 +122,37 @@ describe('listening to the keyboard', () => {
     expect(store.getState().activeTool).toBe('paint');
     element.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }));
     expect(store.getState().activeTool).toBe('add');
+    element.dispatchEvent(new KeyboardEvent('keydown', { key: 'b' }));
+    expect(store.getState().activeTool).toBe('box');
+    element.dispatchEvent(new KeyboardEvent('keydown', { key: 'r' }));
+    expect(store.getState().activeTool).toBe('fill');
+  });
+
+  test('the symmetry key turns the x mirror on, then off', () => {
+    const { store, element } = listeningStore();
+
+    element.dispatchEvent(new KeyboardEvent('keydown', { key: 's' }));
+    expect(store.getState().symmetry).toEqual({ x: true, y: false, z: false });
+    element.dispatchEvent(new KeyboardEvent('keydown', { key: 's' }));
+    expect(store.getState().symmetry).toEqual({ x: false, y: false, z: false });
+  });
+
+  test('while editing is locked, tool and symmetry keys change nothing and are reported', () => {
+    const { store, element } = listeningStore();
+    store.getState().setActiveTool('paint');
+    store.getState().setEditLock({ code: 'test/locked', reason: 'Locked by the test.' });
+
+    for (const key of ['a', 'e', 'b', 'r', 's']) {
+      element.dispatchEvent(new KeyboardEvent('keydown', { key }));
+    }
+
+    expect(store.getState().activeTool).toBe('paint');
+    expect(store.getState().symmetry).toEqual({ x: false, y: false, z: false });
+    expect(store.getState().refusedEditCount).toBe(5);
+
+    store.getState().setEditLock(null);
+    element.dispatchEvent(new KeyboardEvent('keydown', { key: 'b' }));
+    expect(store.getState().activeTool).toBe('box');
   });
 
   test('keys typed in a text field are left alone', () => {
@@ -132,7 +177,7 @@ describe('listening to the keyboard', () => {
 
   test('an unrecognized key keeps its default action', () => {
     const { element } = listeningStore();
-    const event = new KeyboardEvent('keydown', { key: 'b', cancelable: true });
+    const event = new KeyboardEvent('keydown', { key: 'x', cancelable: true });
 
     element.dispatchEvent(event);
 

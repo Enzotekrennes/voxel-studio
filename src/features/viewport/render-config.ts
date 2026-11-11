@@ -109,6 +109,15 @@ export const CURSOR_INNER_OUTLINE_SCALE = 1.02;
 export const CURSOR_OUTER_OUTLINE_SCALE = 1.08;
 
 /**
+ * Opacity of the sheet of a mirror plane: a tint that shows where the plane cuts the
+ * model without hiding the voxels behind it, even with the three planes on.
+ */
+export const SYMMETRY_PLANE_OPACITY = 0.12;
+
+/** Opacity of the border of a mirror plane: marks its extent where the sheet is faint. */
+export const SYMMETRY_PLANE_EDGE_OPACITY = 0.6;
+
+/**
  * Brightness kept by a vertex in the deepest corner (ambient occlusion). The design asks
  * for a light occlusion in the editing view, so the darkest corner keeps 70 % of the
  * color; the levels in between are evenly spaced up to 100 %.

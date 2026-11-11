@@ -1,7 +1,7 @@
 /**
- * Unit tests of the hover cursor: the color preview of the Add and Paint tools, and the
+ * Unit tests of the hover cursor: the color preview of the Add and Paint tools, the
  * dark shade with the delete outline that marks a voxel about to be removed, readable on
- * a red voxel.
+ * a red voxel, the block of cells of a box being dragged and the mirror images.
  */
 import {
   Color,
@@ -12,9 +12,13 @@ import {
 } from 'three';
 import { expect, test } from 'vitest';
 
-import { CURSOR_DELETE_SHADE_OPACITY, CURSOR_FILL_OPACITY } from './render-config';
+import {
+  CURSOR_DELETE_SHADE_OPACITY,
+  CURSOR_FILL_OPACITY,
+  CURSOR_FILL_SCALE,
+} from './render-config';
 import type { SceneColors } from './scene-colors';
-import { createVoxelCursor } from './voxel-cursor';
+import { MAX_CURSOR_MIRRORS, createVoxelCursor } from './voxel-cursor';
 
 const COLORS: SceneColors = {
   backdropCenter: '#2b2724',
@@ -82,4 +86,61 @@ test('goes back to the color preview after a delete outline', () => {
   expect(fill.visible).toBe(false);
   expect(fillMaterial.opacity).toBe(CURSOR_FILL_OPACITY);
   expect(innerMaterial.color.equals(new Color(COLORS.cursorInner))).toBe(true);
+});
+
+test('surrounds a block of cells, keeping the margin of a single cell', () => {
+  const cursor = createVoxelCursor(COLORS);
+  cursor.show({
+    cell: { x: 1, y: 0, z: 2 },
+    size: { x: 3, y: 2, z: 4 },
+    fill: { r: 255, g: 0, b: 0, a: 255 },
+    outline: 'default',
+  });
+  const { fill } = parts(cursor);
+  const margin = CURSOR_FILL_SCALE - 1;
+
+  expect(cursor.object.position.toArray()).toEqual([2.5, 1, 4]);
+  expect(fill.scale.x).toBeCloseTo(3 + margin);
+  expect(fill.scale.y).toBeCloseTo(2 + margin);
+  expect(fill.scale.z).toBeCloseTo(4 + margin);
+
+  // Back to one cell when no size is given.
+  cursor.show({ cell: { x: 0, y: 0, z: 0 }, fill: null, outline: 'default' });
+  expect(fill.scale.x).toBeCloseTo(CURSOR_FILL_SCALE);
+  expect(cursor.object.position.toArray()).toEqual([0.5, 0.5, 0.5]);
+});
+
+test('repeats the cursor on the mirror images and hides the ones not asked for', () => {
+  const cursor = createVoxelCursor(COLORS);
+  const mirrors = cursor.object.children.slice(3);
+  expect(mirrors).toHaveLength(MAX_CURSOR_MIRRORS);
+  expect(mirrors.every((mirror) => !mirror.visible)).toBe(true);
+
+  cursor.show({
+    cell: { x: 1, y: 0, z: 2 },
+    size: { x: 2, y: 1, z: 1 },
+    mirrors: [
+      { x: 13, y: 0, z: 2 },
+      { x: 1, y: 0, z: 13 },
+    ],
+    fill: { r: 255, g: 0, b: 0, a: 255 },
+    outline: 'default',
+  });
+
+  expect(mirrors.map((mirror) => mirror.visible)).toEqual([
+    true,
+    true,
+    false,
+    false,
+    false,
+    false,
+    false,
+  ]);
+  // Children of the cursor: offset from the block it surrounds.
+  expect(mirrors[0]?.position.toArray()).toEqual([12, 0, 0]);
+  expect(mirrors[1]?.position.toArray()).toEqual([0, 0, 11]);
+  expect(mirrors[0]?.children[0]?.scale.x).toBeCloseTo(2 + CURSOR_FILL_SCALE - 1);
+
+  cursor.show({ cell: { x: 0, y: 0, z: 0 }, fill: null, outline: 'default' });
+  expect(mirrors.every((mirror) => !mirror.visible)).toBe(true);
 });
