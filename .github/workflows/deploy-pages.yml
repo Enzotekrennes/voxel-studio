@@ -4,6 +4,10 @@
 # Started by hand only (Actions tab, "Run workflow"): a push never deploys anything.
 # Before the first run, set Settings > Pages > Source to "GitHub Actions" in the
 # repository.
+#
+# Every action is pinned to the full hash of a commit: a tag can be moved to other code
+# after the fact, a commit cannot. The comment at the end of each "uses" line gives the
+# release that commit belongs to; update the hash and the comment together.
 name: Deploy to GitHub Pages
 
 on:
@@ -24,21 +28,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out the code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # No git command runs after the checkout: do not keep the token around.
           persist-credentials: false
 
+      # No version is given here: the action installs the exact pnpm named by the
+      # "packageManager" field of package.json, the one the lockfile is maintained with.
       - name: Install pnpm
-        uses: pnpm/action-setup@v6
-        with:
-          # Major version the lockfile is maintained with.
-          version: 12
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Install Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 24
+          # Exact version the project is developed and tested with.
+          node-version: 24.14.1
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -67,7 +71,7 @@ jobs:
       # change there.
 
       - name: Upload the site
-        uses: actions/upload-pages-artifact@v5
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: dist
 
@@ -86,4 +90,4 @@ jobs:
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
