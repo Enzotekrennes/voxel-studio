@@ -81,6 +81,9 @@ import instead of duplicating it:
 - the material `voxel_vertex_colors` is kept, with any setting you changed;
 - other objects you put in the collection are left alone.
 
+This holds whichever collection is active in the Outliner, the `Voxel Studio` collection
+included, and when that collection is hidden or excluded from the view layer.
+
 Changes made by hand to the step objects themselves (extra keyframes, modifiers) are lost.
 
 ### Rejected files

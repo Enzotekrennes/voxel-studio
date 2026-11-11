@@ -164,7 +164,7 @@ def import_voxel_studio(
     bpy.data.batch_remove([obj for obj in imported_objects if obj.name not in step_names])
 
     collection = _ensure_collection(scene)
-    _remove_previous_steps(collection)
+    _remove_previous_steps(collection, step_objects)
     for step, obj in steps:
         _adopt_step_object(obj, step, collection)
 
@@ -353,19 +353,29 @@ def _ensure_collection(scene: bpy.types.Scene) -> bpy.types.Collection:
     return collection
 
 
-def _remove_previous_steps(collection: bpy.types.Collection) -> None:
+def _remove_previous_steps(
+    collection: bpy.types.Collection, imported: list[bpy.types.Object]
+) -> None:
     """Delete the step objects of a previous import, with their meshes and actions.
 
     Only the objects of `collection` that carry a ``step`` property are deleted; the
-    target and anything the user added to the collection are kept.
+    target and anything the user added to the collection are kept. So are the objects of
+    the import in progress: the glTF importer links them to the active collection, which
+    is `collection` itself when the user made it active in the Outliner.
 
     Args:
         collection: Collection of the import.
+        imported: Step objects of the import in progress, never deleted.
 
     Side effects:
         Removes objects, and the meshes and actions that only they used, from the file.
     """
-    previous = [obj for obj in collection.objects if STEP_PROPERTY in obj]
+    imported_uids = {obj.session_uid for obj in imported}
+    previous = [
+        obj
+        for obj in collection.objects
+        if STEP_PROPERTY in obj and obj.session_uid not in imported_uids
+    ]
     if not previous:
         return
     owned: list[bpy.types.ID] = [obj.data for obj in previous if obj.data is not None]

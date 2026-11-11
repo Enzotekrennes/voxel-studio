@@ -135,6 +135,27 @@ def step_objects() -> dict[int, bpy.types.Object]:
     return {obj[vsi.STEP_PROPERTY]: obj for obj in collection.objects if vsi.STEP_PROPERTY in obj}
 
 
+def layer_collection(name: str) -> bpy.types.LayerCollection:
+    """Return the entry of a collection in the view layer: the row the Outliner shows.
+
+    Args:
+        name: Name of a collection linked to the scene.
+
+    Returns:
+        The layer collection, which carries the active, excluded and hidden states.
+
+    Raises:
+        KeyError: If no collection of the view layer has this name.
+    """
+    pending = [bpy.context.view_layer.layer_collection]
+    while pending:
+        layer = pending.pop()
+        if layer.name == name:
+            return layer
+        pending.extend(layer.children)
+    raise KeyError(name)
+
+
 class ImportTestCase(unittest.TestCase):
     """Base of the tests: each one starts from the factory scene of Blender."""
 
@@ -268,6 +289,107 @@ class ReferenceFileImportTest(ImportTestCase):
         self.assertEqual([p.co[0] for p in keyframes(target, "location")], [1.0, 7.0, 13.0])
         self.assertEqual([p.co[0] for p in keyframes(step_objects()[3], "scale")], [13.0, 19.0])
         self.assertEqual(bpy.context.scene.frame_end, 19)
+
+
+class ReimportAfterOutlinerChangeTest(ImportTestCase):
+    """A second import after the user changed the active or visible collections.
+
+    The glTF importer links what it creates to the active collection, which the user sets
+    by clicking a row of the Outliner. The second file holds steps 1, 4 and 9, so that
+    anything left of the first import (steps 1, 2 and 3) shows.
+    """
+
+    def setUp(self) -> None:
+        """Import the reference file, then prepare a second file with other step numbers."""
+        super().setUp()
+        self.user_objects = sorted(obj.name for obj in bpy.data.objects)
+        self.user_meshes = sorted(mesh.name for mesh in bpy.data.meshes)
+        vsi.import_voxel_studio(FIXTURE, frames_per_step=12)
+        self.target = bpy.data.objects[vsi.TARGET_NAME]
+        renumbering = {1: 1, 2: 4, 3: 9}
+
+        def renumber(node: dict[str, Any]) -> None:
+            node["extras"]["step"] = renumbering[node["extras"]["step"]]
+
+        self.second_file = write_glb_variant(self.temp_folder / "second.glb", renumber)
+
+    def import_second_file_and_check(self) -> None:
+        """Import the second file and fail unless it replaced the first import entirely."""
+        summary = vsi.import_voxel_studio(self.second_file, frames_per_step=6)
+
+        self.assertEqual(summary.steps, (1, 4, 9))
+        objects = step_objects()
+        step_names = ["step_0001", "step_0004", "step_0009"]
+        self.assertEqual(sorted(objects), [1, 4, 9])
+        self.assertEqual([objects[step].name for step in (1, 4, 9)], step_names)
+        for obj in objects.values():
+            self.assertEqual([c.name for c in obj.users_collection], [vsi.COLLECTION_NAME])
+
+        # Nothing of the first import is left: no object, mesh or action in excess.
+        self.assertEqual(
+            sorted(obj.name for obj in bpy.data.objects),
+            sorted([*self.user_objects, *step_names, vsi.TARGET_NAME]),
+        )
+        self.assertEqual(
+            sorted(mesh.name for mesh in bpy.data.meshes),
+            sorted([*self.user_meshes, *step_names]),
+        )
+        self.assertEqual(len(bpy.data.actions), len(step_names) + 1)
+
+        for rank, step in enumerate((1, 4, 9), start=1):
+            start = 1 + 6 * (rank - 1)
+            points = keyframes(objects[step], "scale")
+            self.assertEqual([tuple(p.co) for p in points], [(start, 0.0), (start + 6, 1.0)])
+
+        self.assertEqual(bpy.data.objects[vsi.TARGET_NAME], self.target)
+        self.assertEqual([c.name for c in self.target.users_collection], [vsi.COLLECTION_NAME])
+        frames = [p.co[0] for p in keyframes(self.target, "location")]
+        self.assertEqual(frames, [1.0, 7.0, 13.0])
+        for rank, center in STEP_CENTERS.items():
+            position = [
+                keyframes(self.target, "location", axis)[rank - 1].co[1] for axis in range(3)
+            ]
+            self.assert_position(position, center)
+        self.assertEqual(bpy.context.scene.frame_end, 19)
+
+    def test_import_collection_is_active(self) -> None:
+        """The new steps survive when the importer drops them in the import collection."""
+        bpy.context.view_layer.active_layer_collection = layer_collection(vsi.COLLECTION_NAME)
+        self.assertEqual(bpy.context.collection.name, vsi.COLLECTION_NAME)
+
+        self.import_second_file_and_check()
+
+    def test_another_collection_is_active(self) -> None:
+        """The new steps leave the collection the user had made active."""
+        other = bpy.data.collections.new("Props")
+        bpy.context.scene.collection.children.link(other)
+        bpy.context.view_layer.active_layer_collection = layer_collection(other.name)
+
+        self.import_second_file_and_check()
+
+        self.assertEqual(list(other.objects), [])
+
+    def test_import_collection_is_excluded_from_the_view_layer(self) -> None:
+        """An import collection unchecked in the Outliner is still replaced and animated."""
+        layer_collection(vsi.COLLECTION_NAME).exclude = True
+
+        self.import_second_file_and_check()
+
+    def test_import_collection_is_hidden(self) -> None:
+        """An import collection hidden in the viewport is still replaced and animated."""
+        layer_collection(vsi.COLLECTION_NAME).hide_viewport = True
+        bpy.data.collections[vsi.COLLECTION_NAME].hide_viewport = True
+
+        self.import_second_file_and_check()
+
+    def test_import_collection_is_active_and_hidden(self) -> None:
+        """Hidden but still active: the new steps survive there too."""
+        layer = layer_collection(vsi.COLLECTION_NAME)
+        layer.hide_viewport = True
+        bpy.context.view_layer.active_layer_collection = layer
+        self.assertEqual(bpy.context.collection.name, vsi.COLLECTION_NAME)
+
+        self.import_second_file_and_check()
 
 
 class StepNumberingTest(ImportTestCase):
