@@ -1,12 +1,19 @@
 /**
- * Unit tests of the file exchange helpers: file names built from scene names, the
- * download link and the outcome of the file picker.
+ * Unit tests of the file exchange helpers: file names built from scene names (without
+ * the Unicode format characters that could disguise an extension), the download link
+ * with the delayed release of its address, and the outcome of the file picker.
  */
 import { afterEach, expect, test, vi } from 'vitest';
 
-import { downloadFile, pickFile, sceneFileName } from './file-transfer';
+import {
+  DOWNLOAD_URL_REVOKE_DELAY_MS,
+  downloadFile,
+  pickFile,
+  sceneFileName,
+} from './file-transfer';
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -17,12 +24,18 @@ test.each([
   ['  .cachée.  ', 'cachée.voxstudio'],
   ['tab\tulation', 'tab-ulation.voxstudio'],
   ['...', 'scene.voxstudio'],
-  ['', 'scene.voxstudio'],
+  // An empty name follows the rule of scene names: it is the default scene name.
+  ['', 'Scène sans titre.voxstudio'],
+  // Stored as "photo", right-to-left override, "gpj.exe": it would display "photoexe.jpg".
+  ['photo‮gpj.exe', 'photogpj.exe.voxstudio'],
+  ['Pha​re﻿ du⁦ port⁩', 'Phare du port.voxstudio'],
+  ['‮...​', 'scene.voxstudio'],
 ])('the scene "%s" is saved as "%s"', (sceneName, fileName) => {
   expect(sceneFileName(sceneName, '.voxstudio')).toBe(fileName);
 });
 
 test('downloadFile clicks a link carrying the file name and its content', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   let downloaded: Blob | undefined;
   const revoked: string[] = [];
   vi.stubGlobal('URL', {
@@ -44,6 +57,25 @@ test('downloadFile clicks a link carrying the file name and its content', async 
   expect(clicked.getAttribute('href')).toBe('blob:test');
   expect(downloaded?.type).toBe('application/json');
   expect(await downloaded?.text()).toBe('{"a":1}');
+});
+
+test('downloadFile releases the address of the content after a delay, not at the click', () => {
+  // Regression: released right after the click, the download could fail in the browsers
+  // that fetch the content later (Firefox, Safari).
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const revoked: string[] = [];
+  vi.stubGlobal('URL', {
+    createObjectURL: () => 'blob:test',
+    revokeObjectURL: (url: string) => revoked.push(url),
+  });
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+
+  downloadFile('{"a":1}', 'maison.voxstudio', 'application/json');
+
+  expect(revoked).toEqual([]);
+  vi.advanceTimersByTime(DOWNLOAD_URL_REVOKE_DELAY_MS - 1);
+  expect(revoked).toEqual([]);
+  vi.advanceTimersByTime(1);
   expect(revoked).toEqual(['blob:test']);
 });
 

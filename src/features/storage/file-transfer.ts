@@ -3,6 +3,7 @@
  * the file picker of the browser, `downloadFile` starts a download and `sceneFileName`
  * turns a scene name into a safe file name. Knows no file format.
  */
+import { normalizeSceneName } from '../scene';
 
 /** File name used when nothing usable is left of a scene name. */
 const FALLBACK_BASE_NAME = 'scene';
@@ -12,6 +13,15 @@ const FORBIDDEN_FILE_NAME_CHARACTERS = new Set('\\/:*?"<>|');
 
 /** First character code that is not a control character. */
 const FIRST_PRINTABLE_CODE = 0x20;
+
+/**
+ * Time after which the address of a downloaded content is released, in milliseconds.
+ * Chromium has taken the content when the click on the link returns, but Firefox and
+ * Safari may only fetch it later, once the click is handled or the user has allowed the
+ * download: released at once, the download can fail there. 40 seconds cover that, and
+ * the content, which stays in memory meanwhile, is not kept much longer than needed.
+ */
+export const DOWNLOAD_URL_REVOKE_DELAY_MS = 40_000;
 
 /** Tells whether a character cannot be part of a file name on every system. */
 function isForbiddenInFileName(character: string): boolean {
@@ -26,12 +36,15 @@ function isForbiddenInFileName(character: string): boolean {
  *
  * @param sceneName - Name of the scene, as shown in the top bar.
  * @param extension - Extension with its dot, for example `.voxstudio`.
- * @returns The scene name with forbidden characters replaced by `-` and without leading
- *   or trailing dots and spaces, followed by the extension; `scene` + extension when
- *   nothing is left.
+ * @returns The scene name, cleaned by the rules of a scene name (`normalizeSceneName`:
+ *   Unicode format characters such as U+202E removed, so that the name cannot display
+ *   another extension than its own; the default scene name for an empty one), with
+ *   forbidden characters replaced by `-` and without leading or trailing dots and
+ *   spaces, followed by the extension; `scene` + extension when nothing is left.
  */
 export function sceneFileName(sceneName: string, extension: string): string {
-  const base = Array.from(sceneName, (character) =>
+  // The rules of a scene name again: nothing guarantees that the name went through them.
+  const base = Array.from(normalizeSceneName(sceneName), (character) =>
     isForbiddenInFileName(character) ? '-' : character,
   )
     .join('')
@@ -45,8 +58,9 @@ export function sceneFileName(sceneName: string, extension: string): string {
  * @param content - Content of the file: text or bytes.
  * @param fileName - Name proposed for the file, extension included.
  * @param mediaType - Media type of the content, for example `application/json`.
- * @remarks Clicks a temporary link to an object URL, which is revoked right after: the
- *   browser has already taken the content of the file at that point.
+ * @remarks Clicks a temporary link to an object URL, which is revoked
+ *   `DOWNLOAD_URL_REVOKE_DELAY_MS` later: the content stays in memory until then, or
+ *   until the page is left.
  */
 export function downloadFile(
   content: string | ArrayBuffer,
@@ -58,7 +72,9 @@ export function downloadFile(
   link.href = url;
   link.download = fileName;
   link.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, DOWNLOAD_URL_REVOKE_DELAY_MS);
 }
 
 /**

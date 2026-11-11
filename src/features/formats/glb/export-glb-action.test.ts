@@ -1,11 +1,13 @@
 /**
  * Unit tests of the `.glb` export action: download of the generated file with its name
- * and its message, and refusal of an empty scene without any file.
+ * and its message, delayed release of the download address, and refusal of an empty
+ * scene without any file.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { clearToasts, toast } from '../../../components/ui';
 import { createScene } from '../../scene';
+import { DOWNLOAD_URL_REVOKE_DELAY_MS } from '../../storage';
 
 import { exportGlb } from './export-glb-action';
 import { createThreeStepsScene, parseGlb } from './test-support';
@@ -22,6 +24,8 @@ let revokedUrls: string[];
 beforeEach(() => {
   downloads = [];
   revokedUrls = [];
+  // The address of a download is released after a delay, driven by hand here.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const blobs = new Map<string, Blob>();
   // jsdom implements neither object URLs nor navigation on link clicks.
   vi.stubGlobal('URL', {
@@ -43,6 +47,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   clearToasts();
@@ -59,6 +64,9 @@ describe('exportGlb', () => {
     expect(downloads).toHaveLength(1);
     expect(downloads[0]?.fileName).toBe('Phare.glb');
     expect(downloads[0]?.blob.type).toBe('model/gltf-binary');
+    // The address is released later, once every browser has fetched the content.
+    expect(revokedUrls).toEqual([]);
+    vi.advanceTimersByTime(DOWNLOAD_URL_REVOKE_DELAY_MS);
     expect(revokedUrls).toEqual(['blob:test/1']);
     const data = await downloads[0]?.blob.arrayBuffer();
     if (data === undefined) throw new Error('No downloaded data.');

@@ -1,6 +1,6 @@
 /**
- * Unit tests of the scene state: initial values, the scene name, the step written with a
- * voxel and the bounds of the step counters.
+ * Unit tests of the scene state: initial values, the scene name (Unicode format
+ * characters removed), the step written with a voxel and the bounds of the step counters.
  */
 import { expect, test } from 'vitest';
 
@@ -33,6 +33,22 @@ test('a scene takes the default name, or the given name once cleaned', () => {
   expect(createScene(size, '  Maison  ').name).toBe('Maison');
   expect(createScene(size, '   ').name).toBe(DEFAULT_SCENE_NAME);
   expect(normalizeSceneName('a'.repeat(200))).toHaveLength(MAX_SCENE_NAME_LENGTH);
+});
+
+test.each([
+  ['a right-to-left override', 'photo‮gpj.exe', 'photogpj.exe'],
+  ['bidirectional embeddings and isolates', '‪Mai⁦son⁩‬', 'Maison'],
+  ['zero-width characters', 'Pha​re‌ du‍ port⁠', 'Phare du port'],
+  ['a byte order mark and a soft hyphen', '﻿Mai­son', 'Maison'],
+  ['direction marks around spaces', ' ‎ Maison ‏ ', 'Maison'],
+  ['nothing but format characters', '‮​﻿', DEFAULT_SCENE_NAME],
+])('a scene name loses its Unicode format characters: %s', (_case, typed, stored) => {
+  expect(normalizeSceneName(typed)).toBe(stored);
+  expect(createScene({ x: 8, y: 8, z: 8 }, typed).name).toBe(stored);
+});
+
+test('a scene name keeps its accents, symbols and non-Latin letters', () => {
+  expect(normalizeSceneName('Été ☀ 日本 — n°2')).toBe('Été ☀ 日本 — n°2');
 });
 
 test.each([0, 300])('a scene of size %d is refused', (length) => {

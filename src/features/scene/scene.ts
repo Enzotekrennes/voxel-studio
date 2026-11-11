@@ -22,14 +22,29 @@ export const DEFAULT_SCENE_NAME = 'Scène sans titre';
 export const MAX_SCENE_NAME_LENGTH = 80;
 
 /**
- * Makes a typed name storable as a scene name: surrounding spaces removed, cut to
- * {@link MAX_SCENE_NAME_LENGTH} characters.
+ * Unicode format characters (general category Cf): the bidirectional controls such as
+ * U+202E, the zero-width space and joiners, the byte order mark U+FEFF, the soft hyphen.
+ * They are invisible, and the bidirectional ones reorder the text that follows them: a
+ * name stored as `photo`, U+202E, `gpj.exe` is displayed "photoexe.jpg", so a file name
+ * can show another extension than the one it has.
+ */
+const FORMAT_CHARACTERS = /\p{Cf}/gu;
+
+/**
+ * Makes a typed name storable as a scene name: Unicode format characters and
+ * surrounding spaces removed, cut to {@link MAX_SCENE_NAME_LENGTH} characters. The
+ * single place where the rules of a scene name live: file names are built from its
+ * result.
  *
  * @param name - Text typed by the user or read from a file.
  * @returns The cleaned name, or {@link DEFAULT_SCENE_NAME} when nothing is left.
  */
 export function normalizeSceneName(name: string): string {
-  const trimmed = name.trim().slice(0, MAX_SCENE_NAME_LENGTH).trim();
+  const trimmed = name
+    .replace(FORMAT_CHARACTERS, '')
+    .trim()
+    .slice(0, MAX_SCENE_NAME_LENGTH)
+    .trim();
   return trimmed === '' ? DEFAULT_SCENE_NAME : trimmed;
 }
 
