@@ -11,7 +11,7 @@ those steps, and a Blender script turns them into a construction animation.
 ## What it does
 
 - Build a scene up to 256 voxels per axis with the Add, Remove, Paint, Box and Fill tools,
-  a color picker, mirror symmetry and a 256-color palette. Every action can be undone.
+  a color picker, mirror symmetry and a 255-color palette. Every action can be undone.
 - Press `N` to start the next build step. The timeline replays the construction step by
   step.
 - Save and open project files (`.voxstudio`), import and export MagicaVoxel files (`.vox`),
@@ -123,6 +123,28 @@ None is required. `.env.example` documents the one read by the build.
 
 [blender/README.md](blender/README.md) describes the options, what the import creates and
 the files it rejects.
+
+## Documentation
+
+The documentation site, in English and in French, lives in `documentation/`: guides for the
+editor, the file formats and the Blender script, plus the API reference generated from the
+code. It has its own dependencies.
+
+```bash
+cd documentation && pnpm install
+```
+
+```bash
+cd documentation && pnpm dev
+```
+
+```bash
+cd documentation && pnpm build
+```
+
+The build checks every internal link and writes the site to `documentation/dist/`. Set
+`DOCS_BASE_PATH` when it is not served from the root of its domain; see
+[documentation/README.md](documentation/README.md).
 
 ## Deploy
 
