@@ -323,8 +323,14 @@ function brokenFiles(): [name: string, content: Buffer][] {
 test('F3.3 corrupted files and files of another format are refused, the scene stays intact', async ({
   page,
 }) => {
+  // Thirty-three files, each one opened then followed by a save of the scene: ten to
+  // twenty seconds on a quiet machine, more than the default thirty on a busy one (45
+  // were measured).
+  test.setTimeout(120_000);
   const canvas = await openEditor(page);
   const { away } = await viewportPoints(canvas);
+  await page.mouse.move(away.x, away.y);
+  const empty = await canvas.screenshot();
   await openProjectBytes(
     page,
     projectFile({
@@ -336,21 +342,23 @@ test('F3.3 corrupted files and files of another format are refused, the scene st
   );
   await expectFooter(page, 'Étape 2 / 2 · 2 voxels');
   await page.mouse.move(away.x, away.y);
+  // The reference picture is the opened scene, not the empty one still on screen for a
+  // moment after the status line changed.
+  await expectCanvas(canvas, empty, false);
   const picture = await canvas.screenshot();
   const reference = normalized((await saveAndRead(page)).project);
 
   const failures: string[] = [];
   for (const [name, content] of brokenFiles()) {
-    const alertsBefore = await message(page, 'alert', 'Ouverture impossible').count();
     await openFile(page, { name, mimeType: 'application/octet-stream', buffer: content });
+    // The message is found by the name of its file, unique in the list: counting the
+    // error messages would depend on which older ones are still on screen (three are
+    // kept, and each save in between adds one of its own).
+    const refusal = message(page, 'alert', `« ${name} »`);
     try {
-      await expect(message(page, 'alert', 'Ouverture impossible')).toHaveCount(
-        alertsBefore + 1,
-        { timeout: 3000 },
-      );
-      await expect(message(page, 'alert', `« ${name} »`).last()).toContainText(
-        "La scène en cours n'a pas été modifiée.",
-      );
+      await expect(refusal).toHaveCount(1);
+      await expect(refusal).toContainText('Ouverture impossible');
+      await expect(refusal).toContainText("La scène en cours n'a pas été modifiée.");
     } catch {
       failures.push(`${name}: no error message`);
     }
@@ -361,6 +369,7 @@ test('F3.3 corrupted files and files of another format are refused, the scene st
   }
   expect(failures).toEqual([]);
   await expectFooter(page, 'Étape 2 / 2 · 2 voxels');
+  await page.mouse.move(away.x, away.y);
   await expectCanvas(canvas, picture, true);
 
   // The undo history of the kept scene is still there, and a valid file still opens.
