@@ -3,7 +3,9 @@
 `voxel_studio_import.py` imports a `.glb` exported by the Voxel Studio editor and turns its
 build order into an animation:
 
-- each build step is one object that pops into view (scale 0 to 1) when its turn comes;
+- each build step pops into view (scale 0 to 1) when its turn comes. A step made of
+  several separate pieces, such as the two curbs of a road, is one object per piece: each
+  piece grows from its own center, all at the same time;
 - an empty named `VS_Target` moves to the center of each step when the step starts. Attach
   your hand model to it (parenting or a constraint). The script provides and animates no
   hand model.
@@ -38,19 +40,22 @@ arguments are invalid. The script does not save the `.blend` file.
 
 ## Options
 
-| Add-on option   | Command line        | Default  | Meaning                                     |
-| --------------- | ------------------- | -------- | ------------------------------------------- |
-| Frames per Step | `--frames-per-step` | 12       | Frames each step takes to appear; 1 or more |
-| (chosen file)   | `--input`           | required | Path of the `.glb` exported by Voxel Studio |
+| Add-on option       | Command line            | Default  | Meaning                                                       |
+| ------------------- | ----------------------- | -------- | ------------------------------------------------------------- |
+| Frames per Step     | `--frames-per-step`     | 12       | Frames each step takes to appear; 1 or more                   |
+| One Object per Step | `--one-object-per-step` | off      | Keep each step whole: see [Separate pieces](#separate-pieces) |
+| (chosen file)       | `--input`               | required | Path of the `.glb` exported by Voxel Studio                   |
 
-The add-on option cannot go below 1. The animation must also end at frame 1 048 574 or
-before, the last frame of a Blender scene: see [Rejected files](#rejected-files).
+Frames per Step cannot go below 1 in the add-on. The animation must also end at frame
+1 048 574 or before, the last frame of a Blender scene: see [Rejected files](#rejected-files).
 
 ## What the import creates
 
 - A collection named `Voxel Studio`, holding the step objects and `VS_Target`.
 - One object per step, named `step_0001`, `step_0002`... after its step number, with the
-  custom property `step`.
+  custom property `step`. A step made of several separate pieces is one object per piece
+  instead, named `step_0006_001`, `step_0006_002`...: see
+  [Separate pieces](#separate-pieces).
 - One material, `voxel_vertex_colors`, shared by all steps. The script creates it: matte,
   non-metallic, back faces hidden, as in the editor. Its base color comes from a Color
   Attribute node, so the vertex colors show in the viewport (Material Preview and
@@ -60,12 +65,54 @@ before, the last frame of a Blender scene: see [Rejected files](#rejected-files)
   `1 + frames_per_step x (n - 1)`:
   - before its start, the step is at scale 0 and hidden in the viewport and in renders;
   - it then grows from scale 0 to 1 over `frames_per_step` frames (cubic ease-out: fast,
-    then settling, without overshoot), from its own center;
+    then settling, without overshoot), from its own center; the pieces of a step grow
+    over the same frames, each from its own center;
   - it stays visible afterwards.
-- `VS_Target`: one location keyframe per step, on the center of the step, at the start
-  frame of the step. Between two keyframes it travels smoothly to the next step.
+- `VS_Target`: one location keyframe per step, on the center of the whole step (between
+  its pieces when it has several), at the start frame of the step. Between two keyframes
+  it travels smoothly to the next step.
 - The frame range of the scene: frame 1 to the end of the last step
   (`1 + frames_per_step x number of steps`); the current frame is set to 1.
+
+### Separate pieces
+
+A step often holds parts that do not touch: the two curbs of a road, a row of posts, the
+windows of a wall. Grown as one object, these parts would fly in from the center of the
+step and cross the model. The import therefore makes **one object per piece**:
+
+- a piece is a part of the step that touches no other part of the same step. Parts joined
+  by a face, along an edge or at a single corner are **one** piece; two parts are separate
+  pieces only when there is a gap between them. Only the faces that the file holds count:
+  the editor does not write the faces hidden by an earlier step, so a column that goes
+  through an earlier floor is two pieces, one above and one below; so are the outside and
+  the inside of a closed hollow shape;
+- each piece is an object placed on the center of its own bounding box, and grows from
+  there. The geometry, the vertex colors and the normals are those of the file: at the end
+  of the animation the model is the same as with one object per step;
+- the pieces of a step are named after the step and numbered from `001`:
+  `step_0006_001`, `step_0006_002`... They are numbered by the position of their center,
+  by x, then y, then z in Blender, so the same file always gives the same names. Each one
+  carries the custom property `step`. A step of a single piece keeps the plain name
+  `step_0006`;
+- all the pieces of a step start and end on the same frames, those of the step. The
+  number and the order of the steps, the length of the animation and `VS_Target` do not
+  depend on the pieces.
+
+**Limit: 256 pieces per step.** A step with more separate pieces (scattered voxels, for
+example a `.vox` model, which the editor places entirely in step 1) is kept as one object
+that grows from the center of the step, and a warning names the step: in the status bar
+and the Info editor with the add-on, on the console with the command line. Each piece is
+one object, one mesh and one action in the Blender file; the limit keeps a step from
+creating thousands of them. The other steps of the file are still split. To animate such
+pieces one by one, spread them over several steps in Voxel Studio.
+
+**One Object per Step** (`--one-object-per-step`) turns all this off: every step is one
+object named `step_0001`..., which grows from the center of the step, whatever its pieces.
+This is how the script worked before pieces were separated.
+
+Looking for the pieces takes time on a very large step: when a step holds tens of
+thousands of scattered voxels, about as long again as Blender takes to read the file (5 s
+more on a 100 MB file). One Object per Step skips that search.
 
 ### Gaps in step numbers
 
@@ -79,10 +126,11 @@ step: there is no pause for the missing steps. Object names keep the real step n
 One Blender scene holds one Voxel Studio model. Importing again **replaces** the previous
 import instead of duplicating it:
 
-- the step objects of the `Voxel Studio` collection (those with a `step` property) are
-  deleted with their meshes and animation, then replaced by the new ones. This includes
-  the steps you moved to a collection nested in `Voxel Studio`; the nested collections
-  themselves are kept, and the new steps go back to `Voxel Studio`;
+- the step objects of the `Voxel Studio` collection (those with a `step` property, the
+  pieces of a step included) are deleted with their meshes and animation, then replaced
+  by the new ones. This includes the steps and pieces you moved to a collection nested in
+  `Voxel Studio`; the nested collections themselves are kept, and the new objects go back
+  to `Voxel Studio`;
 - `VS_Target` is kept and only its animation is rebuilt, so what you attached to it stays
   attached;
 - the material `voxel_vertex_colors` is kept, with any setting you changed;
@@ -132,8 +180,9 @@ Written by the editor (`src/features/formats/glb/glb-builder.ts`):
 ## Development
 
 The tests run inside Blender, on `tests/fixtures/three-steps.glb` (written by the editor,
-see `scripts/generate-glb-fixture.test.mjs`; do not edit it by hand). From the root of the
-repository:
+see `scripts/generate-glb-fixture.test.mjs`; do not edit it by hand). The steps made of
+several pieces come from files that `tests/run_tests.py` writes itself, in the layout of
+the editor (`write_voxel_glb`). From the root of the repository:
 
 ```
 blender --background --python blender/tests/run_tests.py

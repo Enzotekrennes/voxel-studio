@@ -4,7 +4,9 @@ The file written by the Voxel Studio editor holds one mesh per build step, tagge
 the custom property ``step``. This module imports it with the glTF importer bundled with
 Blender, makes each step pop into view one after the other, and animates an empty named
 ``VS_Target`` that sits on the center of each step when the step starts, so that a hand
-model can be attached to it.
+model can be attached to it. A step made of several separate pieces (two curbs on either
+side of a road) becomes one object per piece, so that each piece grows from its own
+center instead of flying in from the center of the step.
 
 It exposes :func:`import_voxel_studio` (the whole import), the operator
 ``import_scene.voxel_studio`` (File > Import, once installed as an add-on) and a command
@@ -19,12 +21,16 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+import bmesh
 import bpy
 from bpy_extras import anim_utils
 from bpy_extras.io_utils import ImportHelper
+from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
 
 bl_info = {
     "name": "Voxel Studio Import",
@@ -57,6 +63,33 @@ STEP_PROPERTY = "step"
 
 #: Name given to a step object, after its real step number; same as in the `.glb`.
 STEP_OBJECT_NAME_FORMAT = "step_{step:04d}"
+
+#: Name given to each object of a step made of several separate pieces: the name of the
+#: step, then the rank of the piece, from 1. Three digits hold `MAX_PIECES_PER_STEP`.
+PIECE_OBJECT_NAME_FORMAT = "step_{step:04d}_{piece:03d}"
+
+#: Distance, in meters, under which two parts of a step touch and so belong to the same
+#: piece: a hundredth of a voxel. It is far above the rounding of the 32-bit positions of
+#: the file (under a micrometer on a full 2.56 m grid) and far below the smallest gap
+#: between two parts that do not touch (one voxel, 1 cm).
+PIECE_CONTACT_DISTANCE = 0.0001
+
+#: Highest number of pieces a step is split into; a step with more stays one object.
+#: Every piece costs one object, one mesh and one action in the Blender file. A step
+#: that a person builds in one go (fence posts, windows, road markings) has a few dozen
+#: pieces, rarely more than a hundred; several hundreds mean scattered voxels, such as
+#: a `.vox` model, which the editor places entirely in step 1, and a full grid could
+#: then give tens of thousands of objects. 256 leaves room for the first case, and
+#: creating 256 objects takes a few tenths of a second.
+MAX_PIECES_PER_STEP = 256
+
+#: Decimals, in meters, to which two corners must agree to count as one position in the
+#: search for pieces: 10 micrometers, a tenth of `PIECE_CONTACT_DISTANCE`, so that
+#: corners taken as one position are well within contact of each other.
+_POSITION_KEY_DIGITS = 5
+
+#: Name of the temporary face layer that labels the faces of a step with their piece.
+_PIECE_LABEL_NAME = "voxel_studio_piece"
 
 #: Default duration of a step, in frames: half a second at Blender's default 24 fps.
 DEFAULT_FRAMES_PER_STEP = 12
@@ -94,10 +127,16 @@ class ImportSummary:
     Attributes:
         steps: Step numbers found in the file, in build order.
         frame_end: Last frame of the animation, also set as the end of the scene.
+        object_count: Number of animated objects created: one per step, or one per
+            piece for the steps made of several separate pieces.
+        unsplit_steps: Steps that have more than ``MAX_PIECES_PER_STEP`` separate
+            pieces and were kept as one object each, in build order.
     """
 
     steps: tuple[int, ...]
     frame_end: int
+    object_count: int
+    unsplit_steps: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -117,6 +156,22 @@ class _SceneState:
     frame_current: int
 
 
+@dataclass(frozen=True)
+class _StepObjects:
+    """The objects that show one build step, and where the target goes for that step.
+
+    Attributes:
+        step: Build step number.
+        center: Center of the bounding box of the whole step, in world space, in meters.
+        pieces: Objects animated over the frames of the step: the step object, or one
+            object per separate piece.
+    """
+
+    step: int
+    center: Vector
+    pieces: tuple[bpy.types.Object, ...]
+
+
 def step_start_frame(rank: int, frames_per_step: int) -> int:
     """Return the frame at which a step starts to appear.
 
@@ -134,7 +189,10 @@ def step_start_frame(rank: int, frames_per_step: int) -> int:
 
 
 def import_voxel_studio(
-    filepath: str | Path, frames_per_step: int = DEFAULT_FRAMES_PER_STEP
+    filepath: str | Path,
+    frames_per_step: int = DEFAULT_FRAMES_PER_STEP,
+    *,
+    one_object_per_step: bool = False,
 ) -> ImportSummary:
     """Import a Voxel Studio ``.glb`` into the current scene and animate its build order.
 
@@ -142,7 +200,13 @@ def import_voxel_studio(
     step objects of a previous import are replaced, the new ones go to the collection
     ``COLLECTION_NAME`` with one shared vertex color material, each step scales from 0 to
     1 from its start frame (see :func:`step_start_frame`) and is hidden before, and
-    ``TARGET_NAME`` gets one location keyframe per step.
+    ``TARGET_NAME`` gets one location keyframe per step, on the center of the whole step.
+
+    A step made of several separate pieces is replaced by one object per piece (see
+    :func:`_separate_pieces`), named after ``PIECE_OBJECT_NAME_FORMAT``; the pieces of a
+    step grow together, over the frames of the step, each from its own center. A step of
+    one piece keeps its object, named after ``STEP_OBJECT_NAME_FORMAT``. A step with more
+    than ``MAX_PIECES_PER_STEP`` pieces is kept as one object and reported by a warning.
 
     Only the geometry, the vertex colors and the ``step`` of the objects are taken from
     the file: its materials and images are deleted, and the shared material is created
@@ -152,9 +216,12 @@ def import_voxel_studio(
         filepath: Path of the ``.glb`` file exported by Voxel Studio.
         frames_per_step: Duration of a step, in frames; at least 1, and small enough for
             the last step to end at ``LAST_FRAME`` or before.
+        one_object_per_step: Keep every step as one object that grows from the center
+            of the step, whatever its number of pieces.
 
     Returns:
-        The steps found and the last frame of the animation.
+        The steps found, the last frame of the animation, the number of animated objects
+        and the steps that had too many pieces to be split.
 
     Raises:
         VoxelStudioImportError: If `frames_per_step` is below 1, the file is missing or
@@ -188,22 +255,60 @@ def import_voxel_studio(
     for step, obj in steps:
         _adopt_step_object(obj, step, collection)
 
-    _share_vertex_color_material(step_objects, existing_material)
+    bpy.context.view_layer.update()
+    build_steps: list[_StepObjects] = []
+    unsplit_steps: list[int] = []
+    for step, obj in steps:
+        # Read before the split: the step object is deleted when it has several pieces.
+        center = obj.matrix_world.translation.copy()
+        pieces = [obj] if one_object_per_step else _separate_pieces(obj, step)
+        if pieces is None:
+            unsplit_steps.append(step)
+            pieces = [obj]
+        build_steps.append(_StepObjects(step=step, center=center, pieces=tuple(pieces)))
+    if unsplit_steps:
+        logger.warning("%s", _unsplit_steps_warning(unsplit_steps))
+
+    animated_objects = [piece for build_step in build_steps for piece in build_step.pieces]
+    _share_vertex_color_material(animated_objects, existing_material)
     _remove_unused_new_datablocks(state)
 
-    bpy.context.view_layer.update()
     target = _ensure_target(collection)
-    for rank, (_, obj) in enumerate(steps, start=1):
+    for rank, build_step in enumerate(build_steps, start=1):
         start = step_start_frame(rank, frames_per_step)
-        target.location = obj.matrix_world.translation
+        target.location = build_step.center
         target.keyframe_insert("location", frame=start)
-        _animate_step(obj, start, frames_per_step)
+        for piece in build_step.pieces:
+            _animate_step(piece, start, frames_per_step)
 
     scene.frame_start = START_FRAME
     scene.frame_end = frame_end
     # Evaluates the new animation, so that later steps are hidden right away.
     scene.frame_set(START_FRAME)
-    return ImportSummary(steps=tuple(step for step, _ in steps), frame_end=frame_end)
+    return ImportSummary(
+        steps=tuple(step for step, _ in steps),
+        frame_end=frame_end,
+        object_count=len(animated_objects),
+        unsplit_steps=tuple(unsplit_steps),
+    )
+
+
+def _unsplit_steps_warning(steps: list[int] | tuple[int, ...]) -> str:
+    """Return the warning shown when steps had too many pieces to be split.
+
+    Args:
+        steps: Step numbers kept as one object each; at least one.
+
+    Returns:
+        A sentence that names the steps, the limit and what was done instead.
+    """
+    names = ", ".join(str(step) for step in steps)
+    return (
+        f"Build step(s) {names}: more than {MAX_PIECES_PER_STEP} separate pieces. Each of "
+        "these steps is kept as one object that grows from the center of the step, not "
+        "piece by piece. Spread the voxels over several steps in Voxel Studio to animate "
+        "the pieces separately."
+    )
 
 
 def _check_arguments(path: Path, frames_per_step: int) -> None:
@@ -428,8 +533,9 @@ def _remove_previous_steps(
 ) -> None:
     """Delete the step objects of a previous import, with their meshes and actions.
 
-    Only the objects of `collection` that carry a ``step`` property are deleted, those
-    the user moved to a collection nested in `collection` included; the target, the
+    Only the objects of `collection` that carry a ``step`` property are deleted, the
+    pieces of a step made of several objects and the objects the user moved to a
+    collection nested in `collection` included; the target, the
     nested collections and anything the user added are kept. So are the objects of the
     import in progress: the glTF importer links them to the active collection, which is
     `collection` or one of its children when the user made it active in the Outliner.
@@ -478,6 +584,257 @@ def _adopt_step_object(obj: bpy.types.Object, step: int, collection: bpy.types.C
     obj.name = STEP_OBJECT_NAME_FORMAT.format(step=step)
     if obj.data is not None:
         obj.data.name = obj.name
+
+
+def _separate_pieces(obj: bpy.types.Object, step: int) -> list[bpy.types.Object] | None:
+    """Replace a step object by one object per separate piece of its mesh.
+
+    A piece is a part of the step that touches no other part (see :func:`_find_pieces`
+    for what touching means). Each piece becomes an object whose origin is the center of
+    the bounding box of the piece, so that scaling it makes the piece grow in place. The
+    vertices do not move in the scene, and their colors and normals are kept.
+
+    The step object is left untouched when there is nothing to separate: its mesh is one
+    piece, it has no mesh or no face, or it holds vertices that belong to no face (points
+    or lines, which the editor never writes and which would be lost).
+
+    Args:
+        obj: Step object, already in the collection of the import and named.
+        step: Build step of the object.
+
+    Returns:
+        The objects that now show the step: `obj` alone, or the new piece objects sorted
+        by the position of their center (see :func:`_create_piece_objects`). ``None``
+        when the step has more than ``MAX_PIECES_PER_STEP`` pieces: `obj` is then
+        untouched, and the caller keeps it whole and warns the user.
+
+    Side effects:
+        When the step has several pieces, adds one object and one mesh per piece to the
+        collections of `obj`, and removes `obj` and its mesh from the Blender file.
+    """
+    mesh = obj.data
+    if not isinstance(mesh, bpy.types.Mesh):
+        return [obj]
+    step_bmesh = bmesh.new()
+    try:
+        step_bmesh.from_mesh(mesh)
+        pieces = _find_pieces(step_bmesh)
+        if len(pieces) > MAX_PIECES_PER_STEP:
+            return None
+        if len(pieces) < 2 or any(not vertex.link_faces for vertex in step_bmesh.verts):
+            return [obj]
+        piece_objects = _create_piece_objects(obj, step, step_bmesh, pieces)
+    finally:
+        step_bmesh.free()
+    bpy.data.objects.remove(obj)
+    if mesh.users == 0:
+        bpy.data.meshes.remove(mesh)
+    return piece_objects
+
+
+def _find_pieces(step_bmesh: bmesh.types.BMesh) -> list[list[int]]:
+    """Group the faces of a step into pieces: the parts of the step that do not touch.
+
+    Two faces touch when a corner of one lies on the other, its edges and corners
+    included, within ``PIECE_CONTACT_DISTANCE``. Faces that touch, directly or through
+    other faces, form one piece. For the voxels of a step, this means that two parts
+    joined by a face, along an edge or at a single corner are one piece, and that two
+    parts are separate pieces only when there is a gap between them.
+
+    The corners are compared by position, not by vertex index: the editor merges the
+    faces of a step into rectangles that share no vertex, and whose corners often fall
+    in the middle of the side of a neighbor, where no vertex of that neighbor exists.
+
+    The search asks once per corner position which faces lie there, so its duration
+    grows with the size of the mesh and not with the number of pieces.
+
+    Args:
+        step_bmesh: Mesh of the step; it is not modified.
+
+    Returns:
+        The indexes of the faces of each piece; empty when the mesh has no face.
+    """
+    faces = step_bmesh.faces
+    tree = BVHTree.FromBMesh(step_bmesh, epsilon=0.0)
+    # Disjoint sets of faces: `group[face]` leads, link after link, to the face that
+    # stands for the piece.
+    group = list(range(len(faces)))
+
+    def representative(index: int) -> int:
+        while group[index] != index:
+            group[index] = group[group[index]]
+            index = group[index]
+        return index
+
+    searched: set[tuple[float, ...]] = set()
+    for face in faces:
+        for vertex in face.verts:
+            # Corners at the same position give the same answer, and the first search
+            # already found the faces of the others: one search per position is enough.
+            position = vertex.co.to_tuple(_POSITION_KEY_DIGITS)
+            if position in searched:
+                continue
+            searched.add(position)
+            own = representative(face.index)
+            for _, _, index, _ in tree.find_nearest_range(vertex.co, PIECE_CONTACT_DISTANCE):
+                if group[index] == own:
+                    continue
+                other = representative(index)
+                if other != own:
+                    group[other] = own
+
+    pieces: dict[int, list[int]] = {}
+    for index in range(len(faces)):
+        pieces.setdefault(representative(index), []).append(index)
+    return list(pieces.values())
+
+
+def _create_piece_objects(
+    obj: bpy.types.Object,
+    step: int,
+    step_bmesh: bmesh.types.BMesh,
+    pieces: list[list[int]],
+) -> list[bpy.types.Object]:
+    """Create one object per piece of a step, each with its origin on its own center.
+
+    Each piece object is a copy of the step object (same parent, rotation, scale and
+    custom properties, the ``step`` included) moved to the center of the bounding box of
+    the piece, with a mesh that holds the faces of the piece only, around that center.
+
+    The pieces are numbered from 1 in the order of their centers in the space of the
+    step object: by x, then y, then z, which are the axes of the scene for a file of the
+    editor. The numbering therefore depends on the model only, and importing the same
+    file again gives the same names.
+
+    Args:
+        obj: Step object; it is not modified.
+        step: Build step of the object.
+        step_bmesh: Working copy of the mesh of `obj`. It is used up: its faces get a
+            temporary label, then it is cut down to one piece. The mesh of `obj` is not
+            modified.
+        pieces: Indexes of the faces of `step_bmesh` for each piece; at least two pieces.
+
+    Returns:
+        The piece objects, in the order of their numbers.
+
+    Side effects:
+        Adds one object and one mesh per piece to the Blender file, named after
+        ``PIECE_OBJECT_NAME_FORMAT``, and links the objects to the collections of `obj`.
+    """
+    label = step_bmesh.faces.layers.int.new(_PIECE_LABEL_NAME)
+    # Adding a layer invalidates the faces fetched before it, hence the new lookup.
+    faces = step_bmesh.faces
+    faces.ensure_lookup_table()
+    for index, piece_faces in enumerate(pieces):
+        for face_index in piece_faces:
+            faces[face_index][label] = index
+
+    largest_first = sorted(
+        ((index, len(piece_faces)) for index, piece_faces in enumerate(pieces)),
+        key=lambda piece: -piece[1],
+    )
+    created: list[tuple[Vector, bpy.types.Object]] = []
+    for piece_bmesh in _iter_piece_bmeshes(step_bmesh, label.name, largest_first):
+        piece_labels = piece_bmesh.faces.layers.int
+        piece_labels.remove(piece_labels[label.name])
+        center = _bounds_center(piece_bmesh)
+        bmesh.ops.translate(piece_bmesh, verts=piece_bmesh.verts[:], vec=-center)
+        # A copy keeps the settings of the mesh, such as its render color attribute.
+        piece_mesh = obj.data.copy()
+        piece_bmesh.to_mesh(piece_mesh)
+        piece = obj.copy()
+        piece.data = piece_mesh
+        piece.matrix_basis = obj.matrix_basis @ Matrix.Translation(center)
+        created.append((center, piece))
+
+    def position(entry: tuple[Vector, bpy.types.Object]) -> tuple[int, ...]:
+        # Rounded, so that centers equal on one axis but for rounding sort on the next.
+        return tuple(round(coordinate / PIECE_CONTACT_DISTANCE) for coordinate in entry[0])
+
+    piece_objects = [piece for _, piece in sorted(created, key=position)]
+    for number, piece in enumerate(piece_objects, start=1):
+        piece.name = PIECE_OBJECT_NAME_FORMAT.format(step=step, piece=number)
+        piece.data.name = piece.name
+        for collection in obj.users_collection:
+            collection.objects.link(piece)
+    return piece_objects
+
+
+def _iter_piece_bmeshes(
+    source: bmesh.types.BMesh, label_name: str, pieces: list[tuple[int, int]]
+) -> Iterator[bmesh.types.BMesh]:
+    """Cut a mesh whose faces are labelled by piece into one mesh per piece.
+
+    The pieces are divided in two groups of about as many faces, again and again, rather
+    than cut out one by one: a face is then copied a few times at most, and a large
+    piece only once, where cutting 256 pieces one by one would copy the whole step 256
+    times.
+
+    Args:
+        source: Mesh that holds the faces of `pieces` and no other. It is used up: its
+            faces are deleted group after group, down to the last piece.
+        label_name: Name of the integer face layer that holds the label of each face.
+        pieces: Label and number of faces of each piece to cut out, the piece with the
+            most faces first; at least one piece.
+
+    Yields:
+        The mesh of each piece, in no particular order, with every attribute of its
+        faces, corners and vertices. It can be modified, and it is only valid until the
+        next one is asked for.
+    """
+    if len(pieces) == 1:
+        yield source
+        return
+    # The first group ends where half of the faces are reached; both groups hold a piece.
+    half = sum(face_count for _, face_count in pieces) / 2
+    split = 0
+    first_face_count = 0
+    while split < len(pieces) - 1 and first_face_count < half:
+        first_face_count += pieces[split][1]
+        split += 1
+    first, second = pieces[:split], pieces[split:]
+
+    first_bmesh = source.copy()
+    try:
+        _delete_pieces(first_bmesh, label_name, second)
+        yield from _iter_piece_bmeshes(first_bmesh, label_name, first)
+    finally:
+        first_bmesh.free()
+    # The second group is cut in place: `source` is not needed as it was anymore.
+    _delete_pieces(source, label_name, first)
+    yield from _iter_piece_bmeshes(source, label_name, second)
+
+
+def _delete_pieces(
+    mesh_bmesh: bmesh.types.BMesh, label_name: str, pieces: list[tuple[int, int]]
+) -> None:
+    """Delete the faces of some pieces from a mesh whose faces are labelled by piece.
+
+    Args:
+        mesh_bmesh: Mesh to cut; the edges and vertices that only the deleted faces used
+            are deleted too.
+        label_name: Name of the integer face layer that holds the label of each face.
+        pieces: Label and number of faces of each piece to delete.
+    """
+    label = mesh_bmesh.faces.layers.int[label_name]
+    deleted_labels = {piece_label for piece_label, _ in pieces}
+    faces = [face for face in mesh_bmesh.faces if face[label] in deleted_labels]
+    bmesh.ops.delete(mesh_bmesh, geom=faces, context="FACES")
+
+
+def _bounds_center(mesh_bmesh: bmesh.types.BMesh) -> Vector:
+    """Return the center of the bounding box of the vertices of a mesh, in its own space.
+
+    Args:
+        mesh_bmesh: Mesh with at least one vertex.
+
+    Returns:
+        The middle of the lowest and highest coordinates on each axis, in meters.
+    """
+    coordinates = [vertex.co for vertex in mesh_bmesh.verts]
+    low = Vector([min(co[axis] for co in coordinates) for axis in range(3)])
+    high = Vector([max(co[axis] for co in coordinates) for axis in range(3)])
+    return (low + high) / 2
 
 
 def _share_vertex_color_material(
@@ -637,13 +994,14 @@ def _ensure_target(collection: bpy.types.Collection) -> bpy.types.Object:
 def _animate_step(obj: bpy.types.Object, start: int, frames_per_step: int) -> None:
     """Make a step object appear: hidden before `start`, then growing from 0 to full size.
 
-    The growth eases out (fast at first, then settling) and never overshoots, so that a
-    step does not poke through its neighbors. The object is also hidden in the viewport
-    and in renders before `start`: a mesh at scale 0 would otherwise still be selectable
-    and cost render time.
+    The object grows from its origin: the center of the step, or the center of the piece
+    for a step made of several objects. The growth eases out (fast at first, then
+    settling) and never overshoots, so that a step does not poke through its neighbors.
+    The object is also hidden in the viewport and in renders before `start`: a mesh at
+    scale 0 would otherwise still be selectable and cost render time.
 
     Args:
-        obj: Step object, at scale 1.
+        obj: Step object or piece of a step, at scale 1.
         start: Frame at which the step starts to appear.
         frames_per_step: Duration of the growth, in frames; at least 1.
 
@@ -689,6 +1047,14 @@ class IMPORT_SCENE_OT_voxel_studio(bpy.types.Operator, ImportHelper):  # noqa: N
         default=DEFAULT_FRAMES_PER_STEP,
         min=1,
     )
+    one_object_per_step: bpy.props.BoolProperty(
+        name="One Object per Step",
+        description=(
+            "Keep each build step as one object that grows from the center of the step, "
+            "instead of one object per separate piece that grows from its own center"
+        ),
+        default=False,
+    )
 
     def execute(self, context: bpy.types.Context) -> set[str]:
         """Run the import on the chosen file and report the outcome to the user.
@@ -697,20 +1063,27 @@ class IMPORT_SCENE_OT_voxel_studio(bpy.types.Operator, ImportHelper):  # noqa: N
             context: Blender context of the operator; the import uses its scene.
 
         Returns:
-            ``{"FINISHED"}``, or ``{"CANCELLED"}`` with an error report when the file is
-            rejected, in which case the scene is unchanged.
+            ``{"FINISHED"}``, with a warning report when steps had too many pieces to be
+            split, or ``{"CANCELLED"}`` with an error report when the file is rejected,
+            in which case the scene is unchanged.
         """
         del context  # The import reads bpy.context, which is this context.
         try:
-            summary = import_voxel_studio(self.filepath, self.frames_per_step)
+            summary = import_voxel_studio(
+                self.filepath,
+                self.frames_per_step,
+                one_object_per_step=self.one_object_per_step,
+            )
         except VoxelStudioImportError as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
         self.report(
             {"INFO"},
-            f"Imported {len(summary.steps)} build steps, frames {START_FRAME} to "
-            f"{summary.frame_end}",
+            f"Imported {len(summary.steps)} build steps as {summary.object_count} objects, "
+            f"frames {START_FRAME} to {summary.frame_end}",
         )
+        if summary.unsplit_steps:
+            self.report({"WARNING"}, _unsplit_steps_warning(summary.unsplit_steps))
         return {"FINISHED"}
 
 
@@ -739,7 +1112,8 @@ def _parse_command_line(arguments: list[str]) -> argparse.Namespace:
         arguments: Arguments that follow ``--``.
 
     Returns:
-        A namespace with `input` (path of the ``.glb``) and `frames_per_step`.
+        A namespace with `input` (path of the ``.glb``), `frames_per_step` and
+        `one_object_per_step`.
 
     Raises:
         SystemExit: With code 2 and a usage message if the arguments are invalid.
@@ -757,6 +1131,14 @@ def _parse_command_line(arguments: list[str]) -> argparse.Namespace:
         default=DEFAULT_FRAMES_PER_STEP,
         help=f"frames each build step takes to appear (default: {DEFAULT_FRAMES_PER_STEP})",
     )
+    parser.add_argument(
+        "--one-object-per-step",
+        action="store_true",
+        help=(
+            "keep each build step as one object that grows from the center of the step, "
+            "instead of one object per separate piece"
+        ),
+    )
     return parser.parse_args(arguments)
 
 
@@ -772,13 +1154,18 @@ def _run_command_line(arguments: list[str]) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     options = _parse_command_line(arguments)
     try:
-        summary = import_voxel_studio(options.input, options.frames_per_step)
+        summary = import_voxel_studio(
+            options.input,
+            options.frames_per_step,
+            one_object_per_step=options.one_object_per_step,
+        )
     except VoxelStudioImportError as error:
         logger.error("%s", error)
         return 1
     logger.info(
-        "Imported %d build steps from '%s', frames %d to %d",
+        "Imported %d build steps as %d objects from '%s', frames %d to %d",
         len(summary.steps),
+        summary.object_count,
         options.input,
         START_FRAME,
         summary.frame_end,
