@@ -201,6 +201,132 @@ def write_glb(path: Path, boxes: Sequence[GlbStep]) -> Path:
     return path
 
 
+#: A box of a step with several boxes: center, size and color, in glTF space, in meters.
+PieceBox = tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]
+
+
+def write_pieces_glb(path: Path, steps: dict[int, Sequence[PieceBox]]) -> Path:
+    """Write a binary glTF file whose steps hold several boxes each, as the editor writes them.
+
+    Args:
+        path: File to write.
+        steps: Boxes of each step number. The node of a step sits on the center of the
+            bounding box of its boxes and its vertices are relative to that center. The
+            boxes of a step share no vertex.
+
+    Returns:
+        `path`.
+    """
+    binary = bytearray()
+    views: list[dict[str, Any]] = []
+    accessors: list[dict[str, Any]] = []
+    meshes: list[dict[str, Any]] = []
+    nodes: list[dict[str, Any]] = []
+
+    def add_accessor(
+        data: bytes,
+        target: int,
+        kind: str,
+        component: int,
+        count: int,
+        bounds: dict[str, list[float]] | None = None,
+    ) -> int:
+        views.append(
+            {"buffer": 0, "byteOffset": len(binary), "byteLength": len(data), "target": target}
+        )
+        binary.extend(data)
+        accessors.append(
+            {"bufferView": len(views) - 1, "componentType": component, "count": count, "type": kind}
+            | (bounds or {})
+        )
+        return len(accessors) - 1
+
+    for number, boxes in sorted(steps.items()):
+        low = [min(c[i] - z[i] / 2 for c, z, _ in boxes) for i in range(3)]
+        high = [max(c[i] + z[i] / 2 for c, z, _ in boxes) for i in range(3)]
+        origin = [(low[i] + high[i]) / 2 for i in range(3)]
+        positions: list[tuple[float, ...]] = []
+        colors: list[tuple[float, ...]] = []
+        triangles: list[tuple[int, ...]] = []
+        for center, size, color in boxes:
+            first = len(positions)
+            for corner in CUBE_CORNERS:
+                positions.append(
+                    tuple(center[i] - origin[i] + corner[i] * size[i] for i in range(3))
+                )
+                colors.append(color)
+            triangles += [tuple(first + index for index in tri) for tri in CUBE_TRIANGLES]
+        base = len(accessors)
+        add_accessor(
+            b"".join(struct.pack("<3f", *p) for p in positions),
+            34962,
+            "VEC3",
+            5126,
+            len(positions),
+            {
+                "min": [min(p[i] for p in positions) for i in range(3)],
+                "max": [max(p[i] for p in positions) for i in range(3)],
+            },
+        )
+        add_accessor(
+            b"".join(struct.pack("<3f", *c) for c in colors), 34962, "VEC3", 5126, len(colors)
+        )
+        add_accessor(
+            b"".join(struct.pack("<3I", *t) for t in triangles),
+            34963,
+            "SCALAR",
+            5125,
+            3 * len(triangles),
+        )
+        attributes = {"POSITION": base, "COLOR_0": base + 1}
+        meshes.append(
+            {"primitives": [{"attributes": attributes, "indices": base + 2, "material": 0}]}
+        )
+        nodes.append(
+            {
+                "name": f"step_{number:04d}",
+                "translation": origin,
+                "mesh": len(meshes) - 1,
+                "extras": {"step": number},
+            }
+        )
+
+    document = {
+        "asset": {"version": "2.0", "generator": "acceptance tests"},
+        "scene": 0,
+        "scenes": [{"nodes": list(range(len(nodes))), "extras": {"formatVersion": 1}}],
+        "nodes": nodes,
+        "meshes": meshes,
+        "materials": [{"name": vsi.MATERIAL_NAME, "pbrMetallicRoughness": {"metallicFactor": 0}}],
+        "accessors": accessors,
+        "bufferViews": views,
+        "buffers": [{"byteLength": len(binary)}],
+    }
+    json_bytes = json.dumps(document, separators=(",", ":")).encode()
+    json_bytes += b" " * (-len(json_bytes) % 4)
+    binary.extend(b"\0" * (-len(binary) % 4))
+    total = GLB_HEADER.size + 2 * GLB_CHUNK_HEADER.size + len(json_bytes) + len(binary)
+    path.write_bytes(
+        GLB_HEADER.pack(b"glTF", 2, total)
+        + GLB_CHUNK_HEADER.pack(len(json_bytes), b"JSON")
+        + json_bytes
+        + GLB_CHUNK_HEADER.pack(len(binary), b"BIN\0")
+        + bytes(binary)
+    )
+    return path
+
+
+#: A road: a floor, then two curbs that do not touch, then three posts that do not touch.
+ROAD_STEPS: dict[int, list[PieceBox]] = {
+    1: [((0.0, 0.005, 0.0), (0.06, 0.01, 0.06), RED)],
+    2: [
+        ((-0.02, 0.02, 0.0), (0.01, 0.02, 0.05), GREEN),
+        ((0.02, 0.02, 0.0), (0.01, 0.02, 0.05), GREEN),
+    ],
+    3: [((x, 0.035, 0.0), (0.01, 0.01, 0.01), BLUE) for x in (-0.02, 0.0, 0.02)],
+}
+
+
 def reset_blender() -> None:
     """Empty the Blender file so that each test starts from a scene with nothing in it."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -566,6 +692,113 @@ class RenderTest(GlbTestCase):
             vsi.import_voxel_studio(FIXTURE, 12)
             second = self.render(37, folder)
         self.assertEqual(first, second)
+
+    def pixels_at_last_frame(self, folder: Path) -> list[float]:
+        """Render the last frame of the animation and return every channel of every pixel."""
+        scene = bpy.context.scene
+        scene.frame_set(scene.frame_end)
+        scene.render.filepath = str(folder / "last.png")
+        bpy.ops.render.render(write_still=True)
+        image = bpy.data.images.load(scene.render.filepath)
+        try:
+            return list(image.pixels)
+        finally:
+            bpy.data.images.remove(image)
+
+    def test_last_frame_is_the_same_with_and_without_separate_pieces(self) -> None:
+        """Splitting the steps into pieces changes no pixel of the finished model."""
+        self.prepare_studio()
+        path = write_pieces_glb(self.folder / "road.glb", ROAD_STEPS)
+        with self.render_folder() as folder:
+            vsi.import_voxel_studio(path, 12)
+            pieces = self.pixels_at_last_frame(folder)
+            vsi.import_voxel_studio(path, 12, one_object_per_step=True)
+            whole = self.pixels_at_last_frame(folder)
+
+        self.assertEqual(len(pieces), len(whole))
+        self.assertLess(max(abs(a - b) for a, b in zip(pieces, whole, strict=True)), 1e-4)
+        # The picture is not empty: the posts of the last step are in it.
+        blue = sum(1 for i in range(0, len(whole), 4) if whole[i + 2] > 2 * max(whole[i : i + 2]))
+        self.assertGreaterEqual(blue, VISIBLE_PIXELS)
+
+
+class SeparatePiecesTest(GlbTestCase):
+    """The separate pieces of a step are one object each and grow from their own center."""
+
+    def world_bounds(self, obj: bpy.types.Object) -> tuple[Vector, Vector]:
+        """Return the corners of the bounding box of an object as it is evaluated now."""
+        evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        points = [evaluated.matrix_world @ Vector(corner) for corner in evaluated.bound_box]
+        return (
+            Vector(min(p[i] for p in points) for i in range(3)),
+            Vector(max(p[i] for p in points) for i in range(3)),
+        )
+
+    def test_pieces_become_objects_and_a_single_piece_keeps_its_name(self) -> None:
+        """The curbs and the posts are one object each; the floor keeps step_0001."""
+        summary = vsi.import_voxel_studio(
+            write_pieces_glb(self.folder / "road.glb", ROAD_STEPS), 12
+        )
+
+        self.assertEqual(
+            [obj.name for obj in step_objects()],
+            ["step_0001", "step_0002_001", "step_0002_002",
+             "step_0003_001", "step_0003_002", "step_0003_003"],
+        )  # fmt: skip
+        self.assertEqual(summary.object_count, 6)
+        self.assertEqual(summary.steps, (1, 2, 3))
+        self.assertEqual(bpy.context.scene.frame_end, 1 + 12 * 3)
+
+    def test_no_piece_leaves_its_final_box_on_any_frame(self) -> None:
+        """On every frame, each piece is inside its final box and its center does not move."""
+        vsi.import_voxel_studio(write_pieces_glb(self.folder / "road.glb", ROAD_STEPS), 12)
+        scene = bpy.context.scene
+        set_frame(scene.frame_end)
+        final = {obj.name: self.world_bounds(obj) for obj in step_objects()}
+
+        grew = set()
+        for frame in range(scene.frame_start, scene.frame_end + 1):
+            set_frame(frame)
+            for obj in step_objects():
+                low, high = self.world_bounds(obj)
+                final_low, final_high = final[obj.name]
+                for axis in range(3):
+                    where = f"{obj.name}, frame {frame}, axis {axis}"
+                    self.assertGreaterEqual(low[axis], final_low[axis] - 1e-6, where)
+                    self.assertLessEqual(high[axis], final_high[axis] + 1e-6, where)
+                    self.assertAlmostEqual(
+                        low[axis] + high[axis], final_low[axis] + final_high[axis], delta=1e-6
+                    )
+                if (high - low).length < 0.9 * (final_high - final_low).length:
+                    grew.add(obj.name)
+        # Objects that never change size would pass the checks above: they must really grow.
+        self.assertEqual(grew, set(final))
+
+    def test_pieces_of_a_step_share_the_frames_of_the_step(self) -> None:
+        """Every piece of step n starts at 1 + 12 x (n - 1); VS_Target has one key per step."""
+        vsi.import_voxel_studio(write_pieces_glb(self.folder / "road.glb", ROAD_STEPS), 12)
+        for obj in step_objects():
+            start = 1 + 12 * (obj[vsi.STEP_PROPERTY] - 1)
+            set_frame(start - 1)
+            self.assertTrue(obj.hide_render and obj.hide_viewport, obj.name)
+            set_frame(start)
+            self.assertFalse(obj.hide_render or obj.hide_viewport, obj.name)
+            self.assertEqual(tuple(obj.scale), (0.0, 0.0, 0.0), obj.name)
+            set_frame(start + 12)
+            self.assertEqual(tuple(obj.scale), (1.0, 1.0, 1.0), obj.name)
+
+        target = bpy.data.objects[vsi.TARGET_NAME]
+        curves = target.animation_data.action.layers[0].strips[0].channelbags[0].fcurves
+        self.assertEqual([k.co[0] for k in curves[0].keyframe_points], [1.0, 13.0, 25.0])
+        set_frame(13)  # between the two curbs, not on one of them
+        self.assert_vector_close(target.location, (0.0, 0.0, 0.02))
+
+    def test_one_object_per_step_option_keeps_each_step_whole(self) -> None:
+        """With the option, each step is one object named step_NNNN."""
+        path = write_pieces_glb(self.folder / "road.glb", ROAD_STEPS)
+        vsi.import_voxel_studio(path, 12, one_object_per_step=True)
+        self.assertEqual([o.name for o in step_objects()], ["step_0001", "step_0002", "step_0003"])
+        self.assertEqual(len(bpy.data.meshes), 3)
 
 
 class RejectedFileTest(GlbTestCase):
