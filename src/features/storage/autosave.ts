@@ -1,15 +1,27 @@
 /**
- * Automatic save of the scene being edited in the browser (IndexedDB) and its
- * restoration at start. Exposes `startSceneStorage`, which does both, the delay of the
- * save and the messages shown when the storage is unavailable or its content
- * unreadable. The saved content is the text of a project file (`project-file.ts`), so a
- * restored scene goes through the same validation as an opened file.
+ * Automatic save of the scene being edited in the browser and its restoration at start.
+ * Exposes `startSceneStorage`, which does both, the delays of the save and the messages
+ * shown when the storage is unavailable or its content unreadable. The saved content is
+ * the text of a project file (`project-file.ts`), so a restored scene goes through the
+ * same validation as an opened file.
+ *
+ * The scene is saved in IndexedDB (`scene-database.ts`). A browser may drop an IndexedDB
+ * write started while the page goes away, so whatever IndexedDB has not confirmed when
+ * the page is hidden or left is also copied, synchronously, to `localStorage`
+ * (`exit-copy.ts`). The next start restores the newer of the two, brings IndexedDB up to
+ * date and removes the copy.
  */
 import { z } from 'zod';
 
 import { toast } from '../../components/ui';
 import { editingStore } from '../editing';
 
+import {
+  EXIT_COPY_MAX_LENGTH,
+  browserLocalStorage,
+  openExitCopyStore,
+  type ExitCopyStore,
+} from './exit-copy';
 import { saveProject, projectErrorReason } from './project-actions';
 import { parseProject, serializeProject } from './project-file';
 import { saveStatusStore } from './save-status';
@@ -18,10 +30,26 @@ import { openSceneDatabase, type SceneDatabase } from './scene-database';
 /**
  * Time without any change after which the scene is written, in milliseconds. Long
  * enough for a burst of edits (a dragged stroke, a color being picked) to end in one
- * write, short enough that closing the tab right after an edit loses nothing in
- * practice; leaving the page also writes at once.
+ * write of a scene that takes a while to serialize. Small scenes do not wait that long:
+ * see `SMALL_SCENE_AUTOSAVE_DELAY_MS`.
  */
 export const AUTOSAVE_DELAY_MS = 800;
+
+/**
+ * Largest scene, in voxels, written almost at once instead of after `AUTOSAVE_DELAY_MS`.
+ * Serializing a scene keeps the page busy for 0.3 to 0.5 ms per thousand voxels (65 to
+ * 95 ms at 200 000 voxels): at 10 000 voxels a write costs about 5 ms, a fraction of a
+ * frame, and can follow each gesture.
+ */
+export const SMALL_SCENE_MAX_VOXELS = 10_000;
+
+/**
+ * Time without any change after which a small scene is written, in milliseconds. Short,
+ * so that the scene is in IndexedDB almost as soon as a gesture ends, while the page is
+ * still there to see the write through; not zero, so that the many changes per second of
+ * a color being picked still end in one write.
+ */
+export const SMALL_SCENE_AUTOSAVE_DELAY_MS = 100;
 
 /** Message shown once when the browser offers no storage (F10). */
 export const AUTOSAVE_DISABLED_MESSAGE =
@@ -41,7 +69,10 @@ const autosaveRecordSchema = z.object({
   project: z.string(),
   /** Whether the scene had changes not saved in a file when it was stored. */
   unsavedChanges: z.boolean(),
-  /** When the record was written, in milliseconds since the Unix epoch. */
+  /**
+   * When the record was made, in milliseconds since the Unix epoch, and always later
+   * than the record it follows. Tells which of two records is the newer one.
+   */
   savedAt: z.number(),
 });
 
@@ -55,9 +86,49 @@ export interface SceneStorageOptions {
    * explicitly to run as a browser without IndexedDB.
    */
   readonly indexedDb?: IDBFactory | undefined;
-  /** Delay of the save after a change, in milliseconds; `AUTOSAVE_DELAY_MS` by default. */
+  /**
+   * Storage of the copy made when the page is hidden or left; the `localStorage` of the
+   * browser by default. Pass `undefined` explicitly to run as a browser without it.
+   */
+  readonly exitStorage?: Storage | undefined;
+  /**
+   * Delay of the save after a change, in milliseconds; `AUTOSAVE_DELAY_MS` by default.
+   * Scenes of `SMALL_SCENE_MAX_VOXELS` voxels or less never wait longer than
+   * `SMALL_SCENE_AUTOSAVE_DELAY_MS`.
+   */
   readonly delayMs?: number;
 }
+
+/** An exit copy as it sits in its store. */
+interface ExitCopy {
+  /** Stored text: the JSON of a record. */
+  readonly text: string;
+  /** `savedAt` of that record. */
+  readonly savedAt: number;
+}
+
+/** What the restoration leaves to the automatic save that follows it. */
+interface RestoreOutcome {
+  /** `savedAt` of the restored record; 0 when no scene was restored. */
+  readonly savedAt: number;
+  /**
+   * Set when the scene was restored from the exit copy: the restored record, which
+   * IndexedDB does not hold yet, and the copy it was read from.
+   */
+  readonly pending: { readonly record: AutosaveRecord; readonly copy: ExitCopy } | null;
+  /**
+   * Whether IndexedDB refused to give the saved record. It may be a valid save: the
+   * empty scene opened instead must not replace it.
+   */
+  readonly saveUnreadable: boolean;
+}
+
+/** Outcome of a restoration that restored nothing and has nothing to protect. */
+const NOTHING_RESTORED: RestoreOutcome = {
+  savedAt: 0,
+  pending: null,
+  saveUnreadable: false,
+};
 
 /** Tells the user that the saved scene could not be used and was left aside. */
 function reportUnreadableSave(reason: string): void {
@@ -68,59 +139,149 @@ function reportUnreadableSave(reason: string): void {
 }
 
 /**
+ * Reads the record held by the text of an exit copy.
+ *
+ * @param text - Text read from the exit copy store.
+ * @returns The record, or `null` when the text is not the JSON of a record.
+ */
+function parseExitCopy(text: string): AutosaveRecord | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    // Not JSON: something else wrote under the key, or the text was cut.
+    return null;
+  }
+  const record = autosaveRecordSchema.safeParse(value);
+  return record.success ? record.data : null;
+}
+
+/**
  * Opens the automatically saved scene, unless a scene is already open or nothing usable
- * was saved.
+ * was saved. The record of IndexedDB and the exit copy are both read, and the newer one
+ * whose scene is valid is opened: never a state older than the last one saved.
  *
  * @param database - Storage to read.
+ * @param exitCopies - Store of the copy made when the page was last hidden or left.
+ * @returns What the automatic save needs to carry on; see {@link RestoreOutcome}.
  * @remarks On success, replaces the session of the editing store and restores the
- *   "unsaved changes" status stored with the scene. An unreadable record is reported to
- *   the user and otherwise ignored: it is overwritten by the next save.
+ *   "unsaved changes" status stored with the scene. An unreadable record of IndexedDB is
+ *   reported to the user when no scene could be opened, and otherwise ignored: it is
+ *   overwritten by the next save. An exit copy that is unreadable, or not newer than the
+ *   record of IndexedDB, is removed without a word.
  */
-async function restoreScene(database: SceneDatabase): Promise<void> {
-  if (editingStore.getState().session !== null) return;
+async function restoreScene(
+  database: SceneDatabase,
+  exitCopies: ExitCopyStore,
+): Promise<RestoreOutcome> {
+  if (editingStore.getState().session !== null) return NOTHING_RESTORED;
+
+  const copyText = exitCopies.read();
+  const copyRecord = copyText === null ? null : parseExitCopy(copyText);
+  if (copyText !== null && copyRecord === null) {
+    console.warn('The exit copy of the scene is malformed and was removed.');
+    exitCopies.remove(copyText);
+  }
+
   let stored: unknown;
+  let unreadableReason: string | null = null;
+  let saveUnreadable = false;
   try {
     stored = await database.read();
   } catch (error) {
     console.warn('Reading the automatically saved scene failed.', error);
-    reportUnreadableSave('lecture refusée par le navigateur');
-    return;
-  }
-  if (stored === undefined) return;
-
-  const record = autosaveRecordSchema.safeParse(stored);
-  if (!record.success) {
-    console.warn('The automatically saved record is malformed.', record.error);
-    reportUnreadableSave('format inattendu');
-    return;
-  }
-  const result = parseProject(record.data.project);
-  if (!result.ok) {
-    console.warn('The automatically saved scene is invalid.', result.error);
-    reportUnreadableSave(projectErrorReason(result.error.code));
-    return;
+    unreadableReason = 'lecture refusée par le navigateur';
+    saveUnreadable = true;
   }
   // A scene may have been opened while the storage was read: it wins.
-  if (editingStore.getState().session !== null) return;
-  editingStore.getState().openScene(result.scene);
-  saveStatusStore.setState({ unsavedChanges: record.data.unsavedChanges });
+  if (editingStore.getState().session !== null) return NOTHING_RESTORED;
+
+  // Newest first; at the same age the record of IndexedDB, which needs no further write.
+  const candidates: { record: AutosaveRecord; copy: ExitCopy | null }[] = [];
+  if (stored !== undefined) {
+    const record = autosaveRecordSchema.safeParse(stored);
+    if (record.success) {
+      candidates.push({ record: record.data, copy: null });
+    } else {
+      console.warn('The automatically saved record is malformed.', record.error);
+      unreadableReason = 'format inattendu';
+    }
+  }
+  if (copyText !== null && copyRecord !== null) {
+    candidates.push({
+      record: copyRecord,
+      copy: { text: copyText, savedAt: copyRecord.savedAt },
+    });
+  }
+  candidates.sort((a, b) => b.record.savedAt - a.record.savedAt);
+
+  for (const { record, copy } of candidates) {
+    const result = parseProject(record.project);
+    if (!result.ok) {
+      console.warn('An automatically saved scene is invalid.', result.error);
+      if (copy === null) unreadableReason = projectErrorReason(result.error.code);
+      else exitCopies.remove(copy.text);
+      continue;
+    }
+    editingStore.getState().openScene(result.scene);
+    saveStatusStore.setState({ unsavedChanges: record.unsavedChanges });
+    // IndexedDB holds this scene: a copy still there is the same save or an older one.
+    if (copy === null && copyText !== null) exitCopies.remove(copyText);
+    return {
+      savedAt: record.savedAt,
+      pending: copy === null ? null : { record, copy },
+      saveUnreadable: false,
+    };
+  }
+
+  if (unreadableReason !== null) reportUnreadableSave(unreadableReason);
+  return { ...NOTHING_RESTORED, saveUnreadable };
 }
 
 /**
- * Saves the scene after each change, once the changes pause, and at once when the page
- * is hidden or left. The exit write is committed synchronously in the event handler, so
- * a reload or a closed tab right after an edit loses nothing. What can still be lost is
- * the last `delayMs` of edits when the browser gives no exit event at all: a crash, a
- * killed process, a power cut.
+ * Saves the scene in IndexedDB after each change, once the changes pause (see
+ * `AUTOSAVE_DELAY_MS` and `SMALL_SCENE_AUTOSAVE_DELAY_MS`), and at once when the page is
+ * hidden or left.
+ *
+ * A write started while the page goes away is not sure to reach IndexedDB: the browser
+ * may abort it with the page. Chromium does when the commit still waits for its disk
+ * quota check, which it asks again once nothing was committed for 30 seconds: the first
+ * write of a visit, or an edit made after a pause, was lost in a quarter to a half of
+ * the reloads measured. So when the page is hidden or left, the last record IndexedDB
+ * has not confirmed is also written to the exit copy store, synchronously, and removed
+ * from it once IndexedDB confirms that record or a later one.
+ *
+ * What can still be lost are the changes made during the delay of the save, in two
+ * cases: the browser gives no exit event at all (a crash, a killed process, a power
+ * cut), or the scene does not fit in the exit copy store and the browser aborts the
+ * exit write.
  *
  * @param database - Storage to write.
- * @param delayMs - Pause after the last change before writing.
+ * @param exitCopies - Store of the copy made when the page is hidden or left.
+ * @param delayMs - Pause after the last change before writing a scene that is not small.
+ * @param restored - Outcome of the restoration that preceded. A scene restored from the
+ *   exit copy is written to IndexedDB at once; while the saved record could not be read,
+ *   an empty scene without any change is not written over it.
  * @returns A function that stops saving and closes the storage; a save still waiting
  *   for its delay is written first.
  */
-function startAutosave(database: SceneDatabase, delayMs: number): () => void {
+function startAutosave(
+  database: SceneDatabase,
+  exitCopies: ExitCopyStore,
+  delayMs: number,
+  restored: RestoreOutcome,
+): () => void {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let failureReported = false;
+  // `savedAt` of the newest record made or restored here: the next one is later.
+  let lastSavedAt = restored.savedAt;
+  // `savedAt` of the newest record IndexedDB confirmed, as far as this page knows.
+  let confirmedSavedAt = restored.pending === null ? restored.savedAt : 0;
+  // Newest record handed to IndexedDB and not confirmed yet.
+  let unconfirmed: AutosaveRecord | null = null;
+  // Exit copy this page answers for: written here, or found at start and restored.
+  let exitCopy: ExitCopy | null = restored.pending?.copy ?? null;
+  let keepUnreadableSave = restored.saveUnreadable;
 
   const reportFailure = (error: unknown): void => {
     console.error('The automatic save failed.', error);
@@ -139,42 +300,77 @@ function startAutosave(database: SceneDatabase, delayMs: number): () => void {
     });
   };
 
-  const write = (): void => {
+  const send = (record: AutosaveRecord): void => {
+    unconfirmed = record;
+    database.write(record).then(() => {
+      failureReported = false;
+      confirmedSavedAt = Math.max(confirmedSavedAt, record.savedAt);
+      if (unconfirmed === record) unconfirmed = null;
+      // The exit copy is only needed while IndexedDB is behind it.
+      if (exitCopy !== null && exitCopy.savedAt <= confirmedSavedAt) {
+        exitCopies.remove(exitCopy.text);
+        exitCopy = null;
+      }
+    }, reportFailure);
+  };
+
+  const save = (): void => {
     timer = null;
     const scene = editingStore.getState().session?.scene;
     if (scene === undefined) return;
-    const record: AutosaveRecord = {
-      project: serializeProject(scene),
-      unsavedChanges: saveStatusStore.getState().unsavedChanges,
-      savedAt: Date.now(),
-    };
-    database.write(record).then(() => {
-      failureReported = false;
-    }, reportFailure);
+    const { unsavedChanges } = saveStatusStore.getState();
+    if (keepUnreadableSave) {
+      // The scene the editor opened because nothing could be read: writing it would
+      // replace a save that may be valid with nothing.
+      if (scene.grid.voxelCount === 0 && !unsavedChanges) return;
+      keepUnreadableSave = false;
+    }
+    // Later than the previous record even if the clock of the machine went back.
+    lastSavedAt = Math.max(Date.now(), lastSavedAt + 1);
+    send({ project: serializeProject(scene), unsavedChanges, savedAt: lastSavedAt });
   };
 
   const flush = (): void => {
     if (timer === null) return;
     clearTimeout(timer);
-    write();
+    save();
+  };
+
+  const saveOnExit = (): void => {
+    flush();
+    if (unconfirmed === null || exitCopy?.savedAt === unconfirmed.savedAt) return;
+    // Too long for any store: do not spend the last moments of the page building it.
+    if (unconfirmed.project.length > EXIT_COPY_MAX_LENGTH) return;
+    const text = JSON.stringify(unconfirmed);
+    if (exitCopies.write(text)) exitCopy = { text, savedAt: unconfirmed.savedAt };
+  };
+
+  const saveDelay = (): number => {
+    const voxelCount = editingStore.getState().session?.scene.grid.voxelCount ?? 0;
+    return voxelCount <= SMALL_SCENE_MAX_VOXELS
+      ? Math.min(delayMs, SMALL_SCENE_AUTOSAVE_DELAY_MS)
+      : delayMs;
   };
 
   const onVisibilityChange = (): void => {
-    if (document.visibilityState === 'hidden') flush();
+    if (document.visibilityState === 'hidden') saveOnExit();
   };
 
   const unsubscribe = saveStatusStore.subscribe((state, previous) => {
     if (state.changeCount === previous.changeCount) return;
     if (timer !== null) clearTimeout(timer);
-    timer = setTimeout(write, delayMs);
+    timer = setTimeout(save, saveDelay());
   });
   document.addEventListener('visibilitychange', onVisibilityChange);
-  window.addEventListener('pagehide', flush);
+  window.addEventListener('pagehide', saveOnExit);
+
+  // Restored from the exit copy: IndexedDB missed that save, give it now.
+  if (restored.pending !== null) send(restored.pending.record);
 
   return () => {
     unsubscribe();
     document.removeEventListener('visibilitychange', onVisibilityChange);
-    window.removeEventListener('pagehide', flush);
+    window.removeEventListener('pagehide', saveOnExit);
     flush();
     database.close();
   };
@@ -183,18 +379,21 @@ function startAutosave(database: SceneDatabase, delayMs: number): () => void {
 /**
  * Starts the local storage of the scene: restores the scene saved in the browser, if
  * any and if no scene is open yet, then saves the scene being edited after each change
- * (voxels, step counters, palette, another scene opened), `AUTOSAVE_DELAY_MS` after the
- * last one, and at once when the page is hidden or left.
+ * (voxels, step counters, palette, another scene opened) once the changes pause
+ * (`SMALL_SCENE_AUTOSAVE_DELAY_MS` for a small scene, `AUTOSAVE_DELAY_MS` otherwise),
+ * and at once when the page is hidden or left.
  *
  * @param options - See {@link SceneStorageOptions}; none needed in the application.
  * @returns A promise resolved once the restoration is over, with a function that stops
  *   the automatic save. Never rejects: without usable storage (IndexedDB absent or
  *   refused, as in strict private browsing) the application runs unsaved, a message
  *   says so once, and the returned function does nothing.
- * @remarks Reads and writes IndexedDB, may replace the session of the editing store,
- *   listens to `visibilitychange` and `pagehide`, shows messages. When no scene was
- *   restored the editing store is left without session: the editor opens its empty
- *   first scene.
+ * @remarks Reads and writes IndexedDB and, when the page is hidden or left, the exit
+ *   copy in `localStorage` (not used at all without IndexedDB; silently skipped when it
+ *   is absent, refused or full). May replace the session of the editing store, listens
+ *   to `visibilitychange` and `pagehide`, shows messages. Nothing is written before the
+ *   restoration is over. When no scene was restored the editing store is left without
+ *   session: the editor opens its empty first scene.
  */
 export async function startSceneStorage(
   options: SceneStorageOptions = {},
@@ -214,6 +413,14 @@ export async function startSceneStorage(
     toast.warning(AUTOSAVE_DISABLED_MESSAGE, { persistent: true, unique: true });
     return () => undefined;
   }
-  await restoreScene(database);
-  return startAutosave(database, options.delayMs ?? AUTOSAVE_DELAY_MS);
+  const exitCopies = openExitCopyStore(
+    'exitStorage' in options ? options.exitStorage : browserLocalStorage(),
+  );
+  const restored = await restoreScene(database, exitCopies);
+  return startAutosave(
+    database,
+    exitCopies,
+    options.delayMs ?? AUTOSAVE_DELAY_MS,
+    restored,
+  );
 }
