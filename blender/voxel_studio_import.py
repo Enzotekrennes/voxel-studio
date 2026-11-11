@@ -44,8 +44,13 @@ COLLECTION_NAME = "Voxel Studio"
 #: Name of the empty that travels from step to step; the user attaches a hand to it.
 TARGET_NAME = "VS_Target"
 
-#: Name of the single material of the export; must match the editor (`glb-builder.ts`).
+#: Name of the material shared by the steps; the same as in the editor (`glb-builder.ts`).
 MATERIAL_NAME = "voxel_vertex_colors"
+
+#: Roughness and metallic of the shared material when the script creates it: matte and
+#: non-metallic, a neutral base for a painted model, as the editor shows it.
+MATERIAL_ROUGHNESS = 1.0
+MATERIAL_METALLIC = 0.0
 
 #: Custom property that the glTF importer creates from `extras.step` of a node.
 STEP_PROPERTY = "step"
@@ -59,15 +64,22 @@ DEFAULT_FRAMES_PER_STEP = 12
 #: Frame at which the first step starts: Blender scenes start at frame 1 by default.
 START_FRAME = 1
 
+#: Last frame a Blender scene can hold (``MAXFRAME`` in the source code of Blender); the
+#: end of a scene is clamped to it, so a longer animation would be cut without notice.
+LAST_FRAME = 1_048_574
+
 #: Display size of the target empty, in meters: 5 voxels of 1 cm, visible next to a
 #: tabletop model without hiding it.
 TARGET_DISPLAY_SIZE = 0.05
 
 #: Options of the glTF importer. Scene extras and selection are left out so that the
-#: importer creates data-blocks only and touches nothing that already exists.
+#: importer creates data-blocks only and touches nothing that already exists. Images are
+#: not packed: packing reads the image files a `.glb` points to and stores their content
+#: in the Blender file, and the script uses no image (see `_discard_imported_materials`).
 _GLTF_IMPORT_OPTIONS = {
     "import_scene_extras": False,
     "import_select_created_objects": False,
+    "import_pack_images": False,
 }
 
 
@@ -132,9 +144,14 @@ def import_voxel_studio(
     1 from its start frame (see :func:`step_start_frame`) and is hidden before, and
     ``TARGET_NAME`` gets one location keyframe per step.
 
+    Only the geometry, the vertex colors and the ``step`` of the objects are taken from
+    the file: its materials and images are deleted, and the shared material is created
+    by the script.
+
     Args:
         filepath: Path of the ``.glb`` file exported by Voxel Studio.
-        frames_per_step: Duration of a step, in frames; at least 1.
+        frames_per_step: Duration of a step, in frames; at least 1, and small enough for
+            the last step to end at ``LAST_FRAME`` or before.
 
     Returns:
         The steps found and the last frame of the animation.
@@ -142,8 +159,9 @@ def import_voxel_studio(
     Raises:
         VoxelStudioImportError: If `frames_per_step` is below 1, the file is missing or
             is not a readable glTF file, no imported object carries a ``step`` property,
-            or a ``step`` is not a positive integer or is used twice. Nothing is left of
-            the attempt in the Blender file.
+            a ``step`` is not a positive integer or is used twice, or the animation
+            would end after ``LAST_FRAME``. Nothing is left of the attempt in the Blender
+            file.
     """
     path = Path(filepath)
     _check_arguments(path, frames_per_step)
@@ -155,6 +173,7 @@ def import_voxel_studio(
         _run_gltf_importer(path)
         imported_objects = _new_datablocks(state, "objects")
         steps = _read_steps(imported_objects, path)
+        frame_end = _animation_frame_end(len(steps), frames_per_step, path)
     except VoxelStudioImportError:
         _restore_scene_state(scene, state)
         raise
@@ -162,6 +181,7 @@ def import_voxel_studio(
     step_objects = [obj for _, obj in steps]
     step_names = {obj.name for obj in step_objects}
     bpy.data.batch_remove([obj for obj in imported_objects if obj.name not in step_names])
+    _discard_imported_materials(state)
 
     collection = _ensure_collection(scene)
     _remove_previous_steps(collection, step_objects)
@@ -179,7 +199,6 @@ def import_voxel_studio(
         target.keyframe_insert("location", frame=start)
         _animate_step(obj, start, frames_per_step)
 
-    frame_end = step_start_frame(len(steps), frames_per_step) + frames_per_step
     scene.frame_start = START_FRAME
     scene.frame_end = frame_end
     # Evaluates the new animation, so that later steps are hidden right away.
@@ -336,6 +355,57 @@ def _read_steps(objects: list[bpy.types.Object], path: Path) -> list[tuple[int, 
     return sorted(steps.items())
 
 
+def _animation_frame_end(step_count: int, frames_per_step: int, path: Path) -> int:
+    """Return the last frame of the animation, refusing one that Blender cannot hold.
+
+    Args:
+        step_count: Number of build steps of the file; at least 1.
+        frames_per_step: Duration of a step, in frames; at least 1.
+        path: Path of the imported file, for the error message.
+
+    Returns:
+        The frame at which the last step reaches its full size.
+
+    Raises:
+        VoxelStudioImportError: If that frame is after ``LAST_FRAME``. The message gives
+            the highest number of frames per step the file allows.
+    """
+    frame_end = step_start_frame(step_count, frames_per_step) + frames_per_step
+    if frame_end <= LAST_FRAME:
+        return frame_end
+    longest_step = (LAST_FRAME - START_FRAME) // step_count
+    advice = (
+        f"Use {longest_step} frames per step or fewer."
+        if longest_step >= 1
+        else "The file has too many build steps to be animated in Blender."
+    )
+    raise VoxelStudioImportError(
+        f"The animation of '{path}' would end at frame {frame_end}, after the last frame of "
+        f"Blender ({LAST_FRAME}): {step_count} build steps of {frames_per_step} frames each. "
+        f"{advice}"
+    )
+
+
+def _discard_imported_materials(state: _SceneState) -> None:
+    """Delete every material and image the glTF importer created.
+
+    The script takes the vertex colors of the file and nothing else of its look. A
+    material of the file is never kept, because it can carry textures whose images are
+    files outside the ``.glb``, chosen by whoever wrote it: keeping the material would
+    keep a reference to those files in the Blender file.
+
+    Args:
+        state: State captured before the import.
+
+    Side effects:
+        Removes the materials and images created since `state` from the Blender file;
+        the material slots of the imported meshes are left empty.
+    """
+    imported = [*_new_datablocks(state, "materials"), *_new_datablocks(state, "images")]
+    if imported:
+        bpy.data.batch_remove(imported)
+
+
 def _ensure_collection(scene: bpy.types.Scene) -> bpy.types.Collection:
     """Return the collection of the import, created and linked to the scene if needed.
 
@@ -358,10 +428,11 @@ def _remove_previous_steps(
 ) -> None:
     """Delete the step objects of a previous import, with their meshes and actions.
 
-    Only the objects of `collection` that carry a ``step`` property are deleted; the
-    target and anything the user added to the collection are kept. So are the objects of
-    the import in progress: the glTF importer links them to the active collection, which
-    is `collection` itself when the user made it active in the Outliner.
+    Only the objects of `collection` that carry a ``step`` property are deleted, those
+    the user moved to a collection nested in `collection` included; the target, the
+    nested collections and anything the user added are kept. So are the objects of the
+    import in progress: the glTF importer links them to the active collection, which is
+    `collection` or one of its children when the user made it active in the Outliner.
 
     Args:
         collection: Collection of the import.
@@ -373,7 +444,7 @@ def _remove_previous_steps(
     imported_uids = {obj.session_uid for obj in imported}
     previous = [
         obj
-        for obj in collection.objects
+        for obj in collection.all_objects
         if STEP_PROPERTY in obj and obj.session_uid not in imported_uids
     ]
     if not previous:
@@ -415,27 +486,74 @@ def _share_vertex_color_material(
     """Give every step object one shared material that renders the vertex colors.
 
     A material named ``MATERIAL_NAME`` that existed before the import is reused, so that
-    its settings survive a new import; otherwise the imported material is used, or a new
-    one is created.
+    its settings survive a new import; otherwise the script creates one (see
+    :func:`_create_vertex_color_material`). The materials of the file are never used.
 
     Args:
         step_objects: Step objects of the import.
         existing: Material named ``MATERIAL_NAME`` found before the import, if any.
 
     Side effects:
-        Replaces the material slots of the step meshes; may add nodes to the material.
+        Replaces the material slots of the step meshes; may create the material or add
+        nodes to an existing one.
     """
     meshes = [obj.data for obj in step_objects if isinstance(obj.data, bpy.types.Mesh)]
-    material = existing
-    if material is None:
-        imported = [mat for mesh in meshes for mat in mesh.materials if mat is not None]
-        material = imported[0] if imported else bpy.data.materials.new(MATERIAL_NAME)
-        material.name = MATERIAL_NAME
+    material = existing if existing is not None else _create_vertex_color_material()
     _ensure_color_attribute_node(material)
     for mesh in meshes:
         if list(mesh.materials) != [material]:
             mesh.materials.clear()
             mesh.materials.append(material)
+
+
+def _create_vertex_color_material() -> bpy.types.Material:
+    """Create the material of the steps with the look the editor gives a model.
+
+    The material is matte and non-metallic (``MATERIAL_ROUGHNESS``, ``MATERIAL_METALLIC``)
+    and hides back faces, like the single-sided material the editor writes to the file.
+    Its base color is plugged in by :func:`_ensure_color_attribute_node`.
+
+    Returns:
+        A new material named ``MATERIAL_NAME``; the name must be free, which
+        :func:`_discard_imported_materials` guarantees when no such material existed
+        before the import.
+
+    Side effects:
+        Adds a material to the Blender file.
+    """
+    material = bpy.data.materials.new(MATERIAL_NAME)
+    material.use_backface_culling = True
+    shader = _ensure_principled_shader(material)
+    shader.inputs["Roughness"].default_value = MATERIAL_ROUGHNESS
+    shader.inputs["Metallic"].default_value = MATERIAL_METALLIC
+    return material
+
+
+def _ensure_principled_shader(material: bpy.types.Material) -> bpy.types.ShaderNode:
+    """Return the Principled BSDF node of a material, created and wired if it is missing.
+
+    Args:
+        material: Material shared by the step objects.
+
+    Returns:
+        The first Principled BSDF node of the node tree of `material`.
+
+    Side effects:
+        Adds a Principled BSDF and, if there is none, a material output when the material
+        has no Principled BSDF, and links the two.
+    """
+    if material.node_tree is None:
+        # Blender 5 creates the node tree with the material; this covers older files.
+        material.use_nodes = True
+    tree = material.node_tree
+    shader = next((n for n in tree.nodes if n.bl_idname == "ShaderNodeBsdfPrincipled"), None)
+    if shader is None:
+        shader = tree.nodes.new("ShaderNodeBsdfPrincipled")
+        output = next(
+            (n for n in tree.nodes if n.bl_idname == "ShaderNodeOutputMaterial"), None
+        ) or tree.nodes.new("ShaderNodeOutputMaterial")
+        tree.links.new(shader.outputs["BSDF"], output.inputs["Surface"])
+    return shader
 
 
 def _ensure_color_attribute_node(material: bpy.types.Material) -> None:
@@ -451,17 +569,8 @@ def _ensure_color_attribute_node(material: bpy.types.Material) -> None:
         Adds a Principled BSDF, a material output or a color attribute node when missing,
         and replaces whatever was plugged into the base color by the color attribute.
     """
-    if material.node_tree is None:
-        # Blender 5 creates the node tree with the material; this covers older files.
-        material.use_nodes = True
+    shader = _ensure_principled_shader(material)
     tree = material.node_tree
-    shader = next((n for n in tree.nodes if n.bl_idname == "ShaderNodeBsdfPrincipled"), None)
-    if shader is None:
-        shader = tree.nodes.new("ShaderNodeBsdfPrincipled")
-        output = next(
-            (n for n in tree.nodes if n.bl_idname == "ShaderNodeOutputMaterial"), None
-        ) or tree.nodes.new("ShaderNodeOutputMaterial")
-        tree.links.new(shader.outputs["BSDF"], output.inputs["Surface"])
     base_color = shader.inputs["Base Color"]
     if any(link.from_node.bl_idname == "ShaderNodeVertexColor" for link in base_color.links):
         return
@@ -473,8 +582,9 @@ def _ensure_color_attribute_node(material: bpy.types.Material) -> None:
 def _remove_unused_new_datablocks(state: _SceneState) -> None:
     """Delete the imported data-blocks that nothing uses anymore.
 
-    This removes the meshes of the objects left out and the duplicate of the shared
-    material. Data-blocks that existed before the import are never touched.
+    This removes the meshes of the objects left out and what only the deleted materials
+    used, such as node groups. Data-blocks that existed before the import are never
+    touched.
 
     Args:
         state: State captured before the import.

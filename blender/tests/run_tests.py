@@ -17,6 +17,7 @@ import struct
 import sys
 import tempfile
 import unittest
+import zlib
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -53,12 +54,18 @@ GLB_HEADER = struct.Struct("<4sII")
 GLB_CHUNK_HEADER = struct.Struct("<I4s")
 
 
-def write_glb_variant(destination: Path, edit_node: Callable[[dict[str, Any]], None]) -> Path:
+def write_glb_variant(
+    destination: Path,
+    edit_node: Callable[[dict[str, Any]], None],
+    edit_document: Callable[[dict[str, Any]], None] | None = None,
+) -> Path:
     """Write a copy of the reference file whose nodes went through `edit_node`.
 
     Args:
         destination: Path of the file to write.
         edit_node: Called with each node of the glTF JSON, which it changes in place.
+        edit_document: Called once with the whole glTF JSON, after the nodes, to change
+            what is not a node (materials, images); nothing more is changed if omitted.
 
     Returns:
         `destination`.
@@ -70,6 +77,8 @@ def write_glb_variant(destination: Path, edit_node: Callable[[dict[str, Any]], N
     document = json.loads(data[json_start : json_start + json_length])
     for node in document["nodes"]:
         edit_node(node)
+    if edit_document is not None:
+        edit_document(document)
 
     json_bytes = json.dumps(document, separators=(",", ":")).encode()
     # Chunks are aligned on 4 bytes; the JSON chunk is padded with spaces.
@@ -81,6 +90,31 @@ def write_glb_variant(destination: Path, edit_node: Callable[[dict[str, Any]], N
         + GLB_CHUNK_HEADER.pack(len(json_bytes), json_type)
         + json_bytes
         + other_chunks
+    )
+    return destination
+
+
+def write_png(destination: Path) -> Path:
+    """Write a valid PNG image of one white pixel.
+
+    Args:
+        destination: Path of the file to write.
+
+    Returns:
+        `destination`.
+    """
+
+    def chunk(kind: bytes, payload: bytes) -> bytes:
+        body = kind + payload
+        return struct.pack(">I", len(payload)) + body + struct.pack(">I", zlib.crc32(body))
+
+    # 1x1 pixel, 8 bits per channel, RGB; one scanline: filter byte 0, then the pixel.
+    header = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
+    destination.write_bytes(
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(b"\x00\xff\xff\xff"))
+        + chunk(b"IEND", b"")
     )
     return destination
 
@@ -210,6 +244,10 @@ class ReferenceFileImportTest(ImportTestCase):
         sources = [link.from_node for link in shader.inputs["Base Color"].links]
         self.assertEqual([node.bl_idname for node in sources], ["ShaderNodeVertexColor"])
         self.assertTrue(shader.outputs["BSDF"].links, "the shader must reach the output")
+        # The look of the editor: matte, non-metallic, back faces hidden.
+        self.assertEqual(shader.inputs["Roughness"].default_value, 1.0)
+        self.assertEqual(shader.inputs["Metallic"].default_value, 0.0)
+        self.assertTrue(material.use_backface_culling)
 
         for step, obj in objects.items():
             attributes = obj.data.color_attributes
@@ -391,6 +429,99 @@ class ReimportAfterOutlinerChangeTest(ImportTestCase):
 
         self.import_second_file_and_check()
 
+    def test_previous_steps_were_moved_to_nested_collections(self) -> None:
+        """Steps the user filed under the import collection, at any depth, are replaced."""
+        collection = bpy.data.collections[vsi.COLLECTION_NAME]
+        child = bpy.data.collections.new("Walls")
+        collection.children.link(child)
+        grandchild = bpy.data.collections.new("Windows")
+        child.children.link(grandchild)
+        previous = step_objects()
+        for step, destination in ((2, child), (3, grandchild)):
+            collection.objects.unlink(previous[step])
+            destination.objects.link(previous[step])
+
+        self.import_second_file_and_check()
+
+        # The collections of the user stay, emptied of the steps that were replaced.
+        self.assertEqual([c.name for c in collection.children], [child.name])
+        self.assertEqual([c.name for c in child.children], [grandchild.name])
+        self.assertEqual(list(child.objects), [])
+        self.assertEqual(list(grandchild.objects), [])
+
+    def test_nested_collection_is_active(self) -> None:
+        """The new steps survive when the importer drops them in a nested collection."""
+        collection = bpy.data.collections[vsi.COLLECTION_NAME]
+        child = bpy.data.collections.new("Walls")
+        collection.children.link(child)
+        bpy.context.view_layer.active_layer_collection = layer_collection(child.name)
+        self.assertEqual(bpy.context.collection.name, child.name)
+
+        self.import_second_file_and_check()
+
+        self.assertEqual(list(child.objects), [])
+
+
+class ExternalImageTest(ImportTestCase):
+    """A file whose material uses a texture stored in an image file next to the ``.glb``.
+
+    The editor never writes such a file; a ``.glb`` from elsewhere can. The script takes
+    the vertex colors only: neither the material nor the image of the file may stay.
+    """
+
+    def setUp(self) -> None:
+        """Write the image and a variant of the reference file that refers to it."""
+        super().setUp()
+        write_png(self.temp_folder / "outside.png")
+
+        def add_texture(document: dict[str, Any]) -> None:
+            document["images"] = [{"uri": "outside.png"}]
+            document["textures"] = [{"source": 0}]
+            document["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"] = {"index": 0}
+
+        self.textured_file = write_glb_variant(
+            self.temp_folder / "textured.glb", lambda node: None, add_texture
+        )
+        self.user_images = sorted(image.name for image in bpy.data.images)
+        self.user_materials = sorted(material.name for material in bpy.data.materials)
+
+    def assert_only_vertex_colors_were_taken(self) -> None:
+        """Fail unless the file left one material, made of the nodes of the script only."""
+        self.assertEqual(sorted(image.name for image in bpy.data.images), self.user_images)
+        self.assertEqual(
+            sorted(material.name for material in bpy.data.materials),
+            sorted([*self.user_materials, vsi.MATERIAL_NAME]),
+        )
+        material = bpy.data.materials[vsi.MATERIAL_NAME]
+        self.assertEqual(
+            sorted(node.bl_idname for node in material.node_tree.nodes),
+            ["ShaderNodeBsdfPrincipled", "ShaderNodeOutputMaterial", "ShaderNodeVertexColor"],
+        )
+        self.assertEqual(list(bpy.data.node_groups), [])
+        for step, obj in step_objects().items():
+            self.assertEqual(list(obj.data.materials), [material])
+            attributes = obj.data.color_attributes
+            color = attributes[attributes.render_color_index].data[0].color
+            dominant = max(range(3), key=lambda channel, color=color: color[channel])
+            self.assertEqual(dominant, STEP_DOMINANT_CHANNEL[step])
+
+    def test_material_and_image_of_the_file_are_not_kept(self) -> None:
+        """A first import creates its own material and leaves no image data-block."""
+        summary = vsi.import_voxel_studio(self.textured_file, frames_per_step=12)
+
+        self.assertEqual(summary.steps, (1, 2, 3))
+        self.assert_only_vertex_colors_were_taken()
+
+    def test_importing_again_keeps_the_material_of_the_first_import(self) -> None:
+        """Over a previous import, the textured file changes neither material nor images."""
+        vsi.import_voxel_studio(FIXTURE, frames_per_step=12)
+        material = bpy.data.materials[vsi.MATERIAL_NAME]
+
+        vsi.import_voxel_studio(self.textured_file, frames_per_step=12)
+
+        self.assertEqual(bpy.data.materials[vsi.MATERIAL_NAME], material)
+        self.assert_only_vertex_colors_were_taken()
+
 
 class StepNumberingTest(ImportTestCase):
     """Scheduling of files whose step numbers have gaps."""
@@ -417,6 +548,78 @@ class StepNumberingTest(ImportTestCase):
         self.assertEqual(vsi.step_start_frame(1, 12), 1)
         self.assertEqual(vsi.step_start_frame(3, 12), 25)
         self.assertEqual(vsi.step_start_frame(4, 5), 16)
+
+
+class AnimationLengthTest(ImportTestCase):
+    """The animation lasts at least one frame per step and fits in a Blender scene.
+
+    The reference file has three steps: with 349 524 frames per step it ends at frame
+    1 048 573, one before the last frame of Blender; with one frame more per step it
+    would end at 1 048 576, two after.
+    """
+
+    LONGEST_STEP = 349_524
+
+    def test_last_frame_is_the_one_of_blender(self) -> None:
+        """The limit of the script is the highest value Blender accepts as a scene end."""
+        frame_end = bpy.types.Scene.bl_rna.properties["frame_end"]
+
+        self.assertEqual(vsi.LAST_FRAME, frame_end.hard_max)
+
+    def test_one_frame_per_step_is_the_shortest_animation(self) -> None:
+        """The lowest duration accepted is one frame: three steps end at frame 4."""
+        summary = vsi.import_voxel_studio(FIXTURE, frames_per_step=1)
+
+        self.assertEqual(summary.frame_end, 4)
+        starts = {step: keyframes(obj, "scale")[0].co[0] for step, obj in step_objects().items()}
+        self.assertEqual(starts, {1: 1.0, 2: 2.0, 3: 3.0})
+
+    def test_longest_animation_that_fits_is_imported(self) -> None:
+        """Just under the limit, the scene ends where the last step does, unclamped."""
+        summary = vsi.import_voxel_studio(FIXTURE, frames_per_step=self.LONGEST_STEP)
+
+        self.assertEqual(summary.frame_end, 1_048_573)
+        self.assertEqual(bpy.context.scene.frame_end, 1_048_573)
+        points = keyframes(step_objects()[3], "scale")
+        self.assertEqual([tuple(p.co) for p in points], [(699_049, 0.0), (1_048_573, 1.0)])
+
+    def test_animation_past_the_last_frame_is_rejected(self) -> None:
+        """One frame too many per step: the error names the limit and what would fit."""
+        before = scene_fingerprint()
+
+        with self.assertRaises(vsi.VoxelStudioImportError) as raised:
+            vsi.import_voxel_studio(FIXTURE, frames_per_step=self.LONGEST_STEP + 1)
+
+        message = str(raised.exception)
+        self.assertIn("would end at frame 1048576", message)
+        self.assertIn("last frame of Blender (1048574)", message)
+        self.assertIn("3 build steps of 349525 frames each", message)
+        self.assertIn(f"Use {self.LONGEST_STEP} frames per step or fewer.", message)
+        self.assertEqual(scene_fingerprint(), before)
+
+    def test_animation_past_the_last_frame_keeps_a_previous_import(self) -> None:
+        """The import already in the scene is neither removed nor shortened."""
+        vsi.import_voxel_studio(FIXTURE, frames_per_step=12)
+        before = scene_fingerprint()
+
+        with self.assertRaisesRegex(vsi.VoxelStudioImportError, "after the last frame"):
+            vsi.import_voxel_studio(FIXTURE, frames_per_step=2_000_000)
+
+        self.assertEqual(scene_fingerprint(), before)
+        self.assertEqual(sorted(step_objects()), [1, 2, 3])
+        self.assertEqual([p.co[0] for p in keyframes(step_objects()[3], "scale")], [25.0, 37.0])
+
+    def test_too_many_steps_for_any_duration(self) -> None:
+        """More steps than Blender has frames: no number of frames per step is advised."""
+        path = Path("huge.glb")
+
+        with self.assertRaises(vsi.VoxelStudioImportError) as raised:
+            vsi._animation_frame_end(vsi.LAST_FRAME, 1, path)
+
+        self.assertIn("too many build steps", str(raised.exception))
+        self.assertNotIn("frames per step or fewer", str(raised.exception))
+        # One step fewer fits exactly, at one frame per step.
+        self.assertEqual(vsi._animation_frame_end(vsi.LAST_FRAME - 1, 1, path), vsi.LAST_FRAME)
 
 
 class RejectedFileTest(ImportTestCase):
@@ -477,8 +680,14 @@ class RejectedFileTest(ImportTestCase):
         self.assert_rejected(path, "carried by two objects")
 
     def test_frames_per_step_below_one_is_rejected(self) -> None:
-        """A step must last at least one frame."""
-        self.assert_rejected(FIXTURE, "Frames per step must be 1 or more", frames_per_step=0)
+        """A step must last at least one frame: zero and negative durations are refused."""
+        for frames_per_step in (0, -12):
+            with self.subTest(frames_per_step=frames_per_step):
+                self.assert_rejected(
+                    FIXTURE,
+                    f"Frames per step must be 1 or more, got {frames_per_step}",
+                    frames_per_step=frames_per_step,
+                )
 
 
 class OperatorTest(ImportTestCase):
@@ -506,6 +715,22 @@ class OperatorTest(ImportTestCase):
         # Blender turns an error report into an exception when the caller is a script.
         with self.assertRaisesRegex(RuntimeError, "No build step found"):
             bpy.ops.import_scene.voxel_studio(filepath=str(path))
+
+        self.assertEqual(scene_fingerprint(), before)
+
+    def test_operator_never_runs_below_one_frame_per_step(self) -> None:
+        """The option is bounded: a value below 1 is raised to 1 before the import runs."""
+        result = bpy.ops.import_scene.voxel_studio(filepath=str(FIXTURE), frames_per_step=0)
+
+        self.assertEqual(result, {"FINISHED"})
+        self.assertEqual(bpy.context.scene.frame_end, 4)
+
+    def test_operator_cancels_on_an_animation_that_is_too_long(self) -> None:
+        """An animation past the last frame of Blender is reported, the scene untouched."""
+        before = scene_fingerprint()
+
+        with self.assertRaisesRegex(RuntimeError, "after the last frame of Blender"):
+            bpy.ops.import_scene.voxel_studio(filepath=str(FIXTURE), frames_per_step=2_000_000)
 
         self.assertEqual(scene_fingerprint(), before)
 

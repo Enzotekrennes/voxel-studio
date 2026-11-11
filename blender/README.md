@@ -43,14 +43,19 @@ arguments are invalid. The script does not save the `.blend` file.
 | Frames per Step | `--frames-per-step` | 12       | Frames each step takes to appear; 1 or more |
 | (chosen file)   | `--input`           | required | Path of the `.glb` exported by Voxel Studio |
 
+The add-on option cannot go below 1. The animation must also end at frame 1 048 574 or
+before, the last frame of a Blender scene: see [Rejected files](#rejected-files).
+
 ## What the import creates
 
 - A collection named `Voxel Studio`, holding the step objects and `VS_Target`.
 - One object per step, named `step_0001`, `step_0002`... after its step number, with the
   custom property `step`.
-- One material, `voxel_vertex_colors`, shared by all steps. Its base color comes from a
-  Color Attribute node, so the vertex colors show in the viewport (Material Preview and
-  Rendered modes) and in renders.
+- One material, `voxel_vertex_colors`, shared by all steps. The script creates it: matte,
+  non-metallic, back faces hidden, as in the editor. Its base color comes from a Color
+  Attribute node, so the vertex colors show in the viewport (Material Preview and
+  Rendered modes) and in renders. The materials and images described by the file are not
+  kept: only its geometry, vertex colors and step numbers are.
 - The animation, starting at frame 1. The step of rank `n` starts at
   `1 + frames_per_step x (n - 1)`:
   - before its start, the step is at scale 0 and hidden in the viewport and in renders;
@@ -75,14 +80,17 @@ One Blender scene holds one Voxel Studio model. Importing again **replaces** the
 import instead of duplicating it:
 
 - the step objects of the `Voxel Studio` collection (those with a `step` property) are
-  deleted with their meshes and animation, then replaced by the new ones;
+  deleted with their meshes and animation, then replaced by the new ones. This includes
+  the steps you moved to a collection nested in `Voxel Studio`; the nested collections
+  themselves are kept, and the new steps go back to `Voxel Studio`;
 - `VS_Target` is kept and only its animation is rebuilt, so what you attached to it stays
   attached;
 - the material `voxel_vertex_colors` is kept, with any setting you changed;
 - other objects you put in the collection are left alone.
 
 This holds whichever collection is active in the Outliner, the `Voxel Studio` collection
-included, and when that collection is hidden or excluded from the view layer.
+and those nested in it included, and when that collection is hidden or excluded from the
+view layer.
 
 Changes made by hand to the step objects themselves (extra keyframes, modifiers) are lost.
 
@@ -93,9 +101,15 @@ and the Blender file is left as it was, a previous import included. A file is re
 
 - it does not exist or is not a readable glTF file;
 - no object has a `step` property (it was not exported by Voxel Studio);
-- a `step` is not a positive integer, or two objects carry the same step.
+- a `step` is not a positive integer, or two objects carry the same step;
+- the number of frames per step is below 1;
+- the animation would end after frame 1 048 574, the last frame of a Blender scene
+  (`1 + frames_per_step x number of steps` is too high). The error gives the highest
+  number of frames per step that fits the file.
 
-Objects of the file without a `step` property are not imported.
+Objects of the file without a `step` property are not imported. Neither are its materials
+and images: a texture that points to an image file outside the `.glb` is not loaded into
+the Blender file.
 
 ## Conventions of the `.glb` file
 
@@ -110,7 +124,8 @@ Written by the editor (`src/features/formats/glb/glb-builder.ts`):
 - The translation of a node is the center of the bounding box of its step; vertices are
   relative to that center.
 - Colors: vertex attribute `COLOR_0`, linear RGB; one shared material,
-  `voxel_vertex_colors`.
+  `voxel_vertex_colors`, matte and non-metallic. The script reads the vertex colors and
+  builds its own material of the same name.
 - Scene `extras`: `voxelSize`, `stepCount`, `formatVersion` (1), `generator`. The script
   does not read them.
 
