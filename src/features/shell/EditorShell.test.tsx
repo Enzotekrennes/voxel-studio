@@ -271,6 +271,32 @@ describe('tools', () => {
     expect(screen.queryByTestId('box-size')).toBeNull();
     expect(screen.queryByText(/Boîte trop grande/)).toBeNull();
   });
+
+  test('says why nothing was created when a box too large is released', () => {
+    render(<EditorShell />);
+    const tooLarge = {
+      region: { min: { x: 0, y: 0, z: 0 }, max: { x: 60, y: 70, z: 60 } },
+      mirrors: [],
+      size: { x: 61, y: 71, z: 61 },
+      cellCount: 264_191,
+      exceedsLimit: true,
+    };
+    expect(screen.queryByRole('status')).toBeNull();
+
+    // As the pointer controller does at the release: the preview goes, the refusal comes.
+    act(() => {
+      editingStore.getState().setBoxPreview(tooLarge);
+    });
+    act(() => {
+      editingStore.getState().setBoxPreview(null);
+      editingStore.getState().notifyBoxRefused(tooLarge);
+    });
+
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      /^Boîte trop grande : 264\s191 voxels, 262\s144 au maximum\. Rien n'a été créé\.$/,
+    );
+  });
 });
 
 describe('symmetry', () => {

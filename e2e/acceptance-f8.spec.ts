@@ -1159,35 +1159,35 @@ test('F8.11 another mouse button does not end a box drag, and the symmetry is th
 });
 
 /**
- * Known fault, kept as an expected failure so that it is noticed when it is fixed: a box
- * of more cells than the limit of 262 144 creates nothing, and the interface says
- * nothing about it after the release (only the outline is not filled during the drag).
- * Remove the `test.fail` when a message is shown.
+ * A box of more cells than the limit of 262 144 creates nothing, and the interface says
+ * why: in the dimensions indicator during the drag, then in a message after the release.
  */
-test.fail(
-  'F8.12 a box too large to be created says why it created nothing',
-  async ({ page }) => {
-    // A pillar of 70 voxels in a 100³ grid; a box from the ground to its top covers
-    // 61 × 71 × 61 = 264 191 cells.
-    const pillar = block({ x: 0, y: 0, z: 0 }, { x: 0, y: 69, z: 0 }, 7, 1);
-    const rig = await openScene(page, {
-      size: { x: 100, y: 100, z: 100 },
-      voxels: pillar,
-    });
-    const messages = page
-      .getByRole('status', { includeHidden: true })
-      .or(page.getByRole('alert', { includeHidden: true }));
-    const before = await messages.count();
-    await page.keyboard.press('b');
-    await pressAndDragTo(page, rig.ground(60, 60), rig.top(0, 69, 0));
-    await expect(page.getByTestId('box-size')).toHaveText('61 × 71 × 61');
-    await page.mouse.up();
-    await page.mouse.move(rig.away.x, rig.away.y);
-    await expect(page.getByTestId('box-size')).toHaveCount(0);
-    // Nothing was created...
-    await expectFooter(page, '· 70 voxels');
-    await expectHistory(page, false, false);
-    // ... and the user is told why: a message has appeared.
-    await expect.poll(() => messages.count()).toBeGreaterThan(before);
-  },
-);
+test('F8.12 a box too large to be created says why it created nothing', async ({
+  page,
+}) => {
+  // A pillar of 70 voxels in a 100³ grid; a box from the ground to its top covers
+  // 61 × 71 × 61 = 264 191 cells.
+  const pillar = block({ x: 0, y: 0, z: 0 }, { x: 0, y: 69, z: 0 }, 7, 1);
+  const rig = await openScene(page, {
+    size: { x: 100, y: 100, z: 100 },
+    voxels: pillar,
+  });
+  const tooLarge = 'Boîte trop grande : 264 191 voxels, 262 144 au maximum.';
+  const refusal = message(page, 'status', `${tooLarge} Rien n'a été créé.`);
+  await page.keyboard.press('b');
+  await pressAndDragTo(page, rig.ground(60, 60), rig.top(0, 69, 0));
+  await expect(page.getByTestId('box-size')).toHaveText('61 × 71 × 61');
+  // During the drag, the indicator says that the box is too large.
+  await expect(page.getByTestId('box-warning')).toHaveText(
+    `${tooLarge} Rien ne sera créé.`,
+  );
+  await expect(refusal).toHaveCount(0);
+  await page.mouse.up();
+  await page.mouse.move(rig.away.x, rig.away.y);
+  await expect(page.getByTestId('box-size')).toHaveCount(0);
+  // The user is told why nothing happened: one message has appeared...
+  await expect(refusal).toHaveCount(1);
+  // ... and nothing was created.
+  await expectFooter(page, '· 70 voxels');
+  await expectHistory(page, false, false);
+});

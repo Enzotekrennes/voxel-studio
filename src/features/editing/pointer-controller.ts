@@ -105,7 +105,9 @@ interface ActiveBox {
  *   opposite corner (see `resolveBoxCorner`; the last one is kept while the pointer
  *   reaches nothing) and the block is previewed, in the viewport and in `boxPreview` of
  *   the store. Release: the block and its mirror images are created as one command (see
- *   `resolveBoxEdits`). Escape, a cancelled pointer, or detaching drops the box: nothing
+ *   `resolveBoxEdits`); a block of more cells than `MAX_BOX_VOXELS` creates nothing and
+ *   is reported once through `notifyBoxRefused`, so that the interface can say why.
+ *   Escape, a cancelled pointer, or detaching drops the box without a report: nothing
  *   was written yet, and the rest of the drag does nothing until the button is released.
  * - Fill. Press: recolors the region of the pointed voxel as one command (see
  *   `resolveFillEdits`); there is no drag.
@@ -229,11 +231,20 @@ export function attachEditingController(
     store.getState().execute(command);
   };
 
-  /** Ends the box in progress and creates its block as one command. */
+  /**
+   * Ends the box in progress and creates its block as one command. A block above
+   * `MAX_BOX_VOXELS` creates nothing and is reported through `notifyBoxRefused`.
+   */
   const finishBox = (box: ActiveBox): void => {
     releaseGesture();
     // The scene may have been closed or replaced during the drag.
     if (currentSession()?.scene !== box.scene) return;
+    const plan = planActiveBox(box);
+    if (plan?.exceedsLimit === true) {
+      // The preview is gone with the gesture: without this, nothing would say why.
+      store.getState().notifyBoxRefused(plan);
+      return;
+    }
     const edits = resolveBoxEdits(
       box.scene,
       box.activeColor,

@@ -4,13 +4,14 @@
  * each change, the hover cursor follows the pointer, the active tool and the camera,
  * Alt + click picks a color, an editing lock refuses clicks and hides the cursor, the Box
  * tool spans a block previewed during the drag and created at the release (Escape drops
- * it), the Fill tool
+ * it; a block above the size limit creates nothing and is reported), the Fill tool
  * recolors a region in one click, and symmetry mirrors edits, cursor and planes.
  */
 import { describe, expect, test, vi } from 'vitest';
 
-import { createScene, setSceneSteps, type Scene } from '../scene';
+import { createScene, setSceneSteps, type Scene, type Vec3 } from '../scene';
 
+import type { BoxPlan } from './box';
 import { createEditingStore } from './editing-store';
 import { attachEditingController, type EditingViewport } from './pointer-controller';
 
@@ -34,15 +35,17 @@ interface Setup {
 }
 
 /**
- * Creates a 16³ scene holding one voxel of color 5 at (8, 0, 8), opened in a new store
- * and shown by a stand-in viewport that looks straight down: the pointer at
+ * Creates a scene holding one voxel of color 5 at (8, 0, 8), opened in a new store and
+ * shown by a stand-in viewport that looks straight down: the pointer at
  * (clientX, clientY) picks the column x = clientX, z = clientY.
  *
+ * @param size - Size of the grid in voxels, at most 100 high (the rays start at
+ *   y = 100); 16³ by default.
  * @returns The pieces of the setup, with the controller attached.
  */
-function setup(): Setup {
+function setup(size: Vec3 = { x: 16, y: 16, z: 16 }): Setup {
   const store = createEditingStore();
-  const scene = createScene({ x: 16, y: 16, z: 16 });
+  const scene = createScene(size);
   scene.grid.setVoxel(8, 0, 8, 5, 1);
   store.getState().openScene(scene);
   store.getState().setActiveColor(9);
@@ -623,6 +626,59 @@ describe('box', () => {
     expect(scene.grid.voxelCount).toBe(1);
     expect(store.getState().strokeActive).toBe(false);
     expect(store.getState().boxPreview).toBeNull();
+  });
+
+  test('a block above the size limit creates nothing and is reported once, at the release', () => {
+    const { store, scene, viewport } = setup({ x: 100, y: 100, z: 100 });
+    // A pillar of 70 voxels: from the ground cell (60, 60) to its top, the block spans
+    // 61 × 71 × 61 = 264 191 cells, above the limit of 262 144.
+    for (let y = 0; y < 70; y += 1) scene.grid.setVoxel(0, y, 0, 7, 1);
+    const voxelCount = scene.grid.voxelCount;
+    store.getState().setActiveTool('box');
+    const refusals: (BoxPlan | null)[] = [];
+    store.subscribe((state, previous) => {
+      if (state.refusedBox !== previous.refusedBox) refusals.push(state.refusedBox);
+    });
+
+    pointer(viewport, 'pointerdown', 60, 60);
+    pointer(viewport, 'pointermove', 0, 0);
+    expect(store.getState().boxPreview).toMatchObject({
+      size: { x: 61, y: 71, z: 61 },
+      cellCount: 264_191,
+      exceedsLimit: true,
+    });
+    // The drag itself reports nothing: the preview already says it.
+    expect(refusals).toEqual([]);
+    pointer(viewport, 'pointerup', 0, 0);
+
+    expect(scene.grid.voxelCount).toBe(voxelCount);
+    expect(store.getState().canUndo).toBe(false);
+    expect(store.getState().strokeActive).toBe(false);
+    expect(store.getState().boxPreview).toBeNull();
+    expect(refusals).toHaveLength(1);
+    expect(refusals[0]).toMatchObject({
+      size: { x: 61, y: 71, z: 61 },
+      cellCount: 264_191,
+      exceedsLimit: true,
+    });
+  });
+
+  test('a created block, and a block above the limit dropped with Escape, are not reported', () => {
+    const { store, scene, viewport } = setup({ x: 100, y: 100, z: 100 });
+    for (let y = 0; y < 70; y += 1) scene.grid.setVoxel(0, y, 0, 7, 1);
+    store.getState().setActiveTool('box');
+
+    pointer(viewport, 'pointerdown', 1, 1);
+    pointer(viewport, 'pointerup', 3, 2);
+    expect(store.getState().canUndo).toBe(true);
+
+    pointer(viewport, 'pointerdown', 60, 60);
+    pointer(viewport, 'pointermove', 0, 0);
+    expect(store.getState().boxPreview?.exceedsLimit).toBe(true);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    pointer(viewport, 'pointerup', 0, 0);
+
+    expect(store.getState().refusedBox).toBeNull();
   });
 
   test('with symmetry, the mirror block is previewed and created in the same command', () => {

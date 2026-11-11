@@ -1,7 +1,8 @@
 /**
  * Unit tests of the editing store: default tool and color, selection, the symmetry
- * setting, session opening, commands, undo and redo going through the store with their
- * published state, and the editing lock that refuses them.
+ * setting, the box preview and the report of a box refused for its size, session
+ * opening, commands, undo and redo going through the store with their published state,
+ * and the editing lock that refuses them.
  */
 import { describe, expect, test } from 'vitest';
 
@@ -126,6 +127,30 @@ describe('box preview', () => {
     store.getState().setBoxPreview(PLAN);
     store.getState().closeScene();
     expect(store.getState().boxPreview).toBeNull();
+  });
+});
+
+describe('refused box', () => {
+  const TOO_LARGE = {
+    region: { min: { x: 0, y: 0, z: 0 }, max: { x: 60, y: 70, z: 60 } },
+    mirrors: [],
+    size: { x: 61, y: 71, z: 61 },
+    cellCount: 264_191,
+    exceedsLimit: true,
+  };
+
+  test('is published for the interface, as a new object at each refusal', () => {
+    const { store } = storeWithScene();
+    expect(store.getState().refusedBox).toBeNull();
+
+    store.getState().notifyBoxRefused(TOO_LARGE);
+    const first = store.getState().refusedBox;
+    expect(first).toEqual(TOO_LARGE);
+
+    // The same block refused again must still be seen as a new refusal by subscribers.
+    store.getState().notifyBoxRefused(TOO_LARGE);
+    expect(store.getState().refusedBox).toEqual(TOO_LARGE);
+    expect(store.getState().refusedBox).not.toBe(first);
   });
 });
 

@@ -1,8 +1,9 @@
 /**
- * Texts shown while a box is dragged with the Box tool, in French: its dimensions and
- * the warning given when it is too large to be created. Exposes pure formatting
- * functions, so the wording is tested without rendering. The bound itself is decided by
- * the editing feature (`MAX_BOX_VOXELS`).
+ * Texts of the Box tool, in French: the dimensions of the box being dragged, the warning
+ * given during the drag when it is too large to be created, and the message shown after
+ * the release of such a box. Exposes pure formatting functions, so the wording is tested
+ * without rendering. The bound itself is decided by the editing feature
+ * (`MAX_BOX_VOXELS`).
  */
 import { MAX_BOX_VOXELS, type BoxPlan } from '../editing';
 import type { Vec3 } from '../scene';
@@ -21,6 +22,14 @@ export function formatBoxSize(size: Vec3): string {
 }
 
 /**
+ * Names the problem of a box above the bound, with its number of voxels and the limit:
+ * the part shared by the warning of the drag and the message of the release.
+ */
+function boxTooLargeText(plan: BoxPlan): string {
+  return `Boîte trop grande : ${NUMBER_FORMAT.format(plan.cellCount)} voxels, ${NUMBER_FORMAT.format(MAX_BOX_VOXELS)} au maximum.`;
+}
+
+/**
  * Says why the box being dragged will not be created.
  *
  * @param plan - Preview of the box, from `boxPreview` of the editing store.
@@ -30,5 +39,17 @@ export function formatBoxSize(size: Vec3): string {
  */
 export function boxLimitMessage(plan: BoxPlan): string | null {
   if (!plan.exceedsLimit) return null;
-  return `Boîte trop grande : ${NUMBER_FORMAT.format(plan.cellCount)} voxels, ${NUMBER_FORMAT.format(MAX_BOX_VOXELS)} au maximum. Rien ne sera créé.`;
+  return `${boxTooLargeText(plan)} Rien ne sera créé.`;
+}
+
+/**
+ * Says why the box that was just released created nothing.
+ *
+ * @param plan - Block of the refused box, from `refusedBox` of the editing store: one
+ *   that covers more cells than the bound.
+ * @returns A sentence that names the problem, gives the number of voxels and the limit,
+ *   and says that nothing was created.
+ */
+export function boxRefusedMessage(plan: BoxPlan): string {
+  return `${boxTooLargeText(plan)} Rien n'a été créé.`;
 }

@@ -9,8 +9,9 @@
  * File formats are not handled here: file actions plug in through props; the timeline
  * itself is given through the `timeline` prop. While a box is dragged, the hint at the
  * bottom of the viewport shows its dimensions, and says when it is too large to be
- * created. The shell only tells the storage feature
- * about palette edits and reads from it whether the scene has unsaved changes.
+ * created; a message says it again when such a box is released. The shell only tells
+ * the storage feature about palette edits and reads from it whether the scene has
+ * unsaved changes.
  */
 import {
   useCallback,
@@ -43,7 +44,7 @@ import {
   type FileActionId,
   type FileActions,
 } from './file-actions';
-import { boxLimitMessage, formatBoxSize } from './box-size-text';
+import { boxLimitMessage, boxRefusedMessage, formatBoxSize } from './box-size-text';
 import { editLockMessage, reportEditRefused, reportNextStepResult } from './edit-lock';
 import { NewSceneDialog } from './NewSceneDialog';
 import { Notice } from './Notice';
@@ -100,13 +101,19 @@ function openFirstScene(): void {
 }
 
 /**
- * Tells the user why an edit did nothing, each time the editing store counts a refusal
- * caused by its lock (click with a tool, undo, redo during a replay).
+ * Tells the user why an edit did nothing: each time the editing store counts a refusal
+ * caused by its lock (click with a tool, undo, redo during a replay), and each time it
+ * reports a box released while too large to be created.
  *
  * @returns A function that stops listening.
+ * @remarks Shows a warning toast per refusal, not repeated while the same one is on
+ *   screen.
  */
 function attachRefusalMessages(): () => void {
   return editingStore.subscribe((state, previous) => {
+    if (state.refusedBox !== null && state.refusedBox !== previous.refusedBox) {
+      reportEditRefused(boxRefusedMessage(state.refusedBox));
+    }
     if (state.refusedEditCount === previous.refusedEditCount) return;
     if (state.editLock !== null) reportEditRefused(editLockMessage(state.editLock));
   });
@@ -297,7 +304,7 @@ function Editor({
                 {formatBoxSize(boxPreview.size)}
               </span>
               {boxWarning === null ? null : (
-                <span className="viewport-hint__warning">
+                <span className="viewport-hint__warning" data-testid="box-warning">
                   <Icon name="warning" />
                   {boxWarning}
                 </span>
@@ -360,8 +367,9 @@ function Editor({
  * @remarks Listens to the keyboard on the window (tool, undo/redo, next step, new
  *   scene, help and available file shortcuts) while no dialog is open; drives the step
  *   threshold, the replay clock and the render mode of the viewport; shows a message
- *   each time an edit is refused because editing is locked, and once when the maquette
- *   preview turns out to be unavailable.
+ *   each time an edit is refused because editing is locked or a box is released while
+ *   too large to be created, and once when the maquette preview turns out to be
+ *   unavailable.
  */
 export function EditorShell({
   fileActions = NO_FILE_ACTIONS,

@@ -1,7 +1,8 @@
 /**
  * Editing state shared by the interface and the viewport: the scene being edited with
  * its undo/redo history, the active tool, the active color, the symmetry setting, the
- * preview of the box being dragged and the editing lock.
+ * preview of the box being dragged, the last box refused for its size and the editing
+ * lock.
  * Exposes the application store (`editingStore`), its React hook (`useEditingStore`) and
  * `createEditingStore` for isolated instances in tests. The store holds no tool logic
  * (see `tools.ts`) and no step rules; it is the one place through which commands, undo
@@ -69,6 +70,13 @@ export interface EditingState {
    * pointer controller; the interface reads it to show the dimensions of the box.
    */
   readonly boxPreview: BoxPlan | null;
+  /**
+   * Block of the last box that was released while it covered more cells than
+   * `MAX_BOX_VOXELS`, and so created nothing; `null` while no box was refused. Each
+   * refusal publishes a new object: subscribe to it to tell the user why nothing was
+   * created.
+   */
+  readonly refusedBox: BoxPlan | null;
   /** Whether there is a command to undo. */
   readonly canUndo: boolean;
   /** Whether there is an undone command to redo. */
@@ -153,6 +161,17 @@ export interface EditingState {
    * @param plan - Block under the drag, or `null` when there is none.
    */
   setBoxPreview(plan: BoxPlan | null): void;
+
+  /**
+   * Records that a box was released while too large to be created, so that the
+   * interface can say why nothing happened; see `refusedBox`. Called by the pointer
+   * controller only, once per refused gesture.
+   *
+   * @param plan - Block the gesture spanned, above the bound (`exceedsLimit`).
+   * @remarks Publishes a copy of `plan` in `refusedBox`, so that two refusals in a row
+   *   are told apart even when they span the same block.
+   */
+  notifyBoxRefused(plan: BoxPlan): void;
 
   /**
    * Marks the start or the end of a tool gesture; see `strokeActive`.
@@ -242,6 +261,7 @@ export function createEditingStore(): StoreApi<EditingState> {
       activeColor: DEFAULT_ACTIVE_COLOR,
       symmetry: NO_SYMMETRY,
       boxPreview: null,
+      refusedBox: null,
       canUndo: false,
       canRedo: false,
       strokeActive: false,
@@ -295,6 +315,10 @@ export function createEditingStore(): StoreApi<EditingState> {
 
       setBoxPreview(plan) {
         if (get().boxPreview !== plan) set({ boxPreview: plan });
+      },
+
+      notifyBoxRefused(plan) {
+        set({ refusedBox: { ...plan } });
       },
 
       setStrokeActive(active) {
