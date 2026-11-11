@@ -1026,14 +1026,22 @@ test('F10.11 the deployment workflow runs by hand only, with minimal permissions
   expect(code).not.toContain('write-all');
   expect(code).not.toMatch(/secrets\./);
 
+  // Every action comes from GitHub or pnpm and is pinned to the full hash of a commit (a
+  // tag can be moved to other code, a commit cannot), with the release that commit
+  // belongs to in a comment on the same line.
+  const references = [...code.matchAll(/uses:\s*(.*)$/gm)].map((match) => match[1] ?? '');
+  expect(references.length).toBeGreaterThan(0);
+  const actions = references.map((reference) => {
+    const pinned = /^((?:actions|pnpm)\/[a-z-]+)@[0-9a-f]{40} # v\d+\.\d+\.\d+$/.exec(
+      reference,
+    );
+    expect(pinned, reference).not.toBeNull();
+    return pinned?.[1] ?? '';
+  });
   // Nothing publishes elsewhere: the only deployment action is GitHub Pages, and no step
   // pushes, uploads to another service or runs a release command.
-  const actions = [...code.matchAll(/uses:\s*(\S+)/g)].map((match) => match[1] ?? '');
-  for (const action of actions) {
-    expect(action, action).toMatch(/^(actions|pnpm)\/[a-z-]+@v\d+$/);
-  }
   expect(actions.filter((action) => action.includes('deploy'))).toEqual([
-    'actions/deploy-pages@v5',
+    'actions/deploy-pages',
   ]);
   expect(code).not.toMatch(
     /git push|npm publish|pnpm publish|gh release|curl |wget |scp |rsync |vercel|netlify|surge/i,
