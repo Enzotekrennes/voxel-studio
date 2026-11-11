@@ -9,6 +9,7 @@ import { readFile } from 'node:fs/promises';
 
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
+import { answerConfirmations } from './acceptance-support';
 import { clickAndLeave, expectCanvas, openEditor, viewportPoints } from './support';
 
 /**
@@ -225,13 +226,34 @@ test('declining the confirmation keeps the scene that is not saved in a file', a
 }) => {
   const canvas = await openEditor(page);
   const built = await buildTwoSteps(page, canvas);
-  page.once('dialog', (dialog) => {
-    void dialog.dismiss();
-  });
+  const banner = page.getByRole('banner');
+  await expect(banner).toContainText('Modifications non enregistrées');
+  const questions = answerConfirmations(page, 'dismiss');
 
   await importVoxFile(page, 'Petit phare.vox', THREE_VOXEL_MODEL);
 
+  // The question was asked, about this file, and answered no: only then does an
+  // unchanged scene prove that the answer was obeyed.
+  await expect
+    .poll(() => questions)
+    .toEqual([
+      "La scène actuelle n'est pas enregistrée dans un fichier. La remplacer par « Petit phare.vox » ?",
+    ]);
   await expect(page.getByRole('button', { name: 'Importer .vox' })).toBeEnabled();
   await expect(page.getByRole('contentinfo')).toContainText('Étape 2 / 2 · 2 voxels');
+  await expect(banner).toContainText('Scène sans titre');
+  await expect(banner).toContainText('Modifications non enregistrées');
+  const { away } = await viewportPoints(canvas);
+  await page.mouse.move(away.x, away.y);
   await expectCanvas(canvas, built, true);
+  // Declining is not an error and nothing was imported: no message says otherwise.
+  await expect(page.getByRole('alert', { includeHidden: true })).toHaveCount(0);
+  await expect(
+    page.getByRole('status', { includeHidden: true }).filter({ hasText: 'importé' }),
+  ).toHaveCount(0);
+  expect(questions).toHaveLength(1);
+
+  // Undo still works on the scene that was kept.
+  await page.keyboard.press('Control+z');
+  await expect(page.getByRole('contentinfo')).toContainText('Étape 2 / 2 · 1 voxel');
 });
