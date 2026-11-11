@@ -67,7 +67,7 @@ function documentWith(overrides: Record<string, unknown>): string {
 describe('round trip', () => {
   test('gives back the name, size, palette, step counters and voxels', () => {
     const scene = createScene({ x: 40, y: 3, z: 256 }, 'Maison de pêcheur');
-    setSceneSteps(scene, 2, 3);
+    setSceneSteps(scene, 3, 3);
     scene.palette.setColor(1, { r: 1, g: 2, b: 3, a: 4 });
     scene.palette.setColor(255, { r: 250, g: 128, b: 0, a: 255 });
     scene.grid.setVoxel(0, 0, 0, 1, 1);
@@ -78,7 +78,7 @@ describe('round trip', () => {
 
     expect(restored.name).toBe('Maison de pêcheur');
     expect(restored.grid.size).toEqual({ x: 40, y: 3, z: 256 });
-    expect(restored.currentStep).toBe(2);
+    expect(restored.currentStep).toBe(3);
     expect(restored.stepCount).toBe(3);
     expect(sortedVoxels(restored)).toEqual(sortedVoxels(scene));
     for (let index = 1; index <= 255; index += 1) {
@@ -93,6 +93,14 @@ describe('round trip', () => {
     scene.grid.setVoxel(0, 0, 0, 9, 256);
 
     expect(sortedVoxels(readValid(serializeProject(scene)))).toEqual(sortedVoxels(scene));
+  });
+
+  test('a file whose current step is before its last step opens on the last step', () => {
+    // Regression: such a file used to send the voxels laid next into the earlier step.
+    const restored = readValid(documentWith({ currentStep: 1, stepCount: 2 }));
+
+    expect(restored.currentStep).toBe(2);
+    expect(restored.stepCount).toBe(2);
   });
 
   test('an empty scene gives an empty scene', () => {

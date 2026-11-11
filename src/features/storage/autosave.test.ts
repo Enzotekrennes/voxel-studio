@@ -4,7 +4,7 @@
  * runs at once when the page is hidden, an unreadable save is ignored with a message,
  * and the application runs without storage.
  */
-import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
+import { IDBFactory, IDBObjectStore, IDBTransaction } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { clearToasts, toast } from '../../components/ui';
@@ -152,6 +152,22 @@ describe('saving', () => {
     expect((await storedScene()).grid.voxelCount).toBe(2);
   });
 
+  test('commits the write before the page-exit handler returns', async () => {
+    // Regression: without an explicit commit the transaction waited for an event that
+    // never reaches a page being unloaded, and an edit followed by a reload was lost.
+    await start();
+    editingStore.getState().openScene(createScene({ x: 8, y: 8, z: 8 }));
+    layVoxel(0);
+    const put = vi.spyOn(IDBObjectStore.prototype, 'put');
+    const commit = vi.spyOn(IDBTransaction.prototype, 'commit');
+
+    window.dispatchEvent(new Event('pagehide'));
+
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(commit).toHaveBeenCalledTimes(1);
+    expect((await storedScene()).grid.voxelCount).toBe(1);
+  });
+
   test('does not write when nothing changed since the last save', async () => {
     await start();
     editingStore.getState().openScene(createScene({ x: 8, y: 8, z: 8 }));
@@ -233,6 +249,22 @@ describe('restoring at start', () => {
     expect(stepsStore.getState()).toMatchObject({ currentStep: 2, stepCount: 2 });
     expect(saveStatusStore.getState().unsavedChanges).toBe(true);
     expect(toast.warning).not.toHaveBeenCalled();
+  });
+
+  test('restores on the last step a scene stored with an earlier current step', async () => {
+    const document = JSON.parse(
+      serializeProject(createScene({ x: 4, y: 4, z: 4 })),
+    ) as Record<string, unknown>;
+    await storeRecord({
+      project: JSON.stringify({ ...document, currentStep: 1, stepCount: 3 }),
+      unsavedChanges: false,
+      savedAt: 0,
+    });
+
+    await start();
+
+    expect(openScene()).toMatchObject({ currentStep: 3, stepCount: 3 });
+    expect(stepsStore.getState()).toMatchObject({ currentStep: 3, stepCount: 3 });
   });
 
   test('restores a scene that was saved to a file as having no unsaved change', async () => {

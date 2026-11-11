@@ -7,6 +7,11 @@
  *
  * Voxels are stored as one base64 string of fixed 6-byte records:
  * `x, y, z, color index, step (16 bits, little endian)`, in no particular order.
+ *
+ * `currentStep` is validated but not kept when reading: the editor only edits the last
+ * step, so a scene read from a file always starts with its current step on the last one
+ * (`currentStep = stepCount`). The application itself always writes them equal; the
+ * field stays in the format for a later version that would edit earlier steps.
  */
 import { z } from 'zod';
 
@@ -78,7 +83,10 @@ export const projectFileSchema = z.object({
   size: z.object({ x: axisSchema, y: axisSchema, z: axisSchema }),
   /** The 255 colors as 1020 numbers: r, g, b, a of color 1, then of color 2, and so on. */
   palette: z.array(channelSchema).length(PALETTE_COLOR_COUNT * CHANNELS_PER_COLOR),
-  /** Step given to the voxels placed next, 1 to `stepCount`. */
+  /**
+   * Step given to the voxels placed next, 1 to `stepCount`. Checked, then replaced by
+   * `stepCount` when reading (see the file header).
+   */
   currentStep: stepSchema,
   /** Number of build steps, 1 to 65535. */
   stepCount: stepSchema,
@@ -328,7 +336,8 @@ function unpackVoxels(scene: Scene, records: Uint8Array): ProjectFileError | nul
  * @param text - Content of the file. Check the size of the file against
  *   {@link MAX_PROJECT_FILE_BYTES} before reading it into memory; the length of the text
  *   is checked again here.
- * @returns The scene, or the first reason why the file is refused (see
+ * @returns The scene, positioned on its last step whatever `currentStep` the file
+ *   holds, or the first reason why the file is refused (see
  *   {@link ProjectFileErrorCode}). Never throws on invalid content.
  */
 export function parseProject(text: string): ProjectReadResult {
@@ -360,7 +369,9 @@ export function parseProject(text: string): ProjectReadResult {
   }
 
   const scene = createScene(file.size, file.name);
-  setSceneSteps(scene, file.currentStep, file.stepCount);
+  // New voxels always go to the last step, the only one the editor edits: a file whose
+  // current step is earlier would otherwise send them silently into that earlier step.
+  setSceneSteps(scene, file.stepCount, file.stepCount);
   for (let index = 1; index <= PALETTE_COLOR_COUNT; index += 1) {
     const offset = (index - 1) * CHANNELS_PER_COLOR;
     const [r = 0, g = 0, b = 0, a = 0] = file.palette.slice(

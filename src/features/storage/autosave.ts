@@ -108,7 +108,10 @@ async function restoreScene(database: SceneDatabase): Promise<void> {
 
 /**
  * Saves the scene after each change, once the changes pause, and at once when the page
- * is hidden or left.
+ * is hidden or left. The exit write is committed synchronously in the event handler, so
+ * a reload or a closed tab right after an edit loses nothing. What can still be lost is
+ * the last `delayMs` of edits when the browser gives no exit event at all: a crash, a
+ * killed process, a power cut.
  *
  * @param database - Storage to write.
  * @param delayMs - Pause after the last change before writing.

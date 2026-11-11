@@ -109,9 +109,6 @@ test('F3.1 reloading the page brings back the voxels, the palette and the steps'
 });
 
 test('F3.1b a change followed at once by a reload is not lost', async ({ page }) => {
-  // Known bug B1: an edit made less than about 800 ms before the reload is lost, the
-  // flush on page exit does not reach IndexedDB. Remove this line once it is fixed.
-  test.fail();
   const canvas = await openEditor(page);
   const { center, away } = await viewportPoints(canvas);
   await clickAndLeave(page, center, away);
@@ -442,10 +439,6 @@ test('F3.edge a valid file with a very long step count and a 256³ size opens an
 test('F3.edge a file whose current step is before its last step does not send new voxels to an earlier step', async ({
   page,
 }) => {
-  // Known bug B2: the file is valid (1 <= currentStep <= stepCount) and opens on the last
-  // step with editing allowed, but new voxels get the step of `currentStep`, silently
-  // inside an earlier step. Remove this line once it is fixed.
-  test.fail();
   const canvas = await openEditor(page);
   const { center, away } = await viewportPoints(canvas);
   await openProjectBytes(

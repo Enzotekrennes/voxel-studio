@@ -38,6 +38,9 @@ export interface SceneDatabase {
    *
    * @param record - Value to store; must be structured-cloneable.
    * @returns A promise resolved once the record is durably written.
+   * @remarks The transaction is opened and committed before this method returns, so a
+   *   write requested while the page is being left (`pagehide`) still reaches the disk
+   *   although nobody is left to await the promise.
    * @throws DOMException (rejected promise) when the write fails, `QuotaExceededError`
    *   when the storage of the browser is full.
    */
@@ -67,6 +70,10 @@ function wrapConnection(connection: IDBDatabase): SceneDatabase {
       new Promise((resolve, reject) => {
         const transaction = connection.transaction(STORE_NAME, 'readwrite');
         transaction.objectStore(STORE_NAME).put(record, RECORD_KEY);
+        // Commit at once instead of waiting for the success event of the request: when
+        // the page is being left, that event never comes back and the browser would
+        // drop the transaction with the page.
+        transaction.commit();
         transaction.oncomplete = () => {
           resolve();
         };
