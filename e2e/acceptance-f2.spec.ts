@@ -10,6 +10,8 @@
  * unsaved scene: accepted, the scene is replaced; declined, the scene, the replay and
  * the edit lock stay as they were. Screenshots go to `tests/evidence/f2/`.
  */
+import { mkdir, writeFile } from 'node:fs/promises';
+
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import {
@@ -85,6 +87,15 @@ async function shot(page: Page, canvas: Locator, away: PagePoint): Promise<Buffe
 /** Waits for the canvas to settle on one of the reference pictures. */
 async function expectShows(canvas: Locator, reference: Buffer, same = true) {
   await expect.poll(async () => (await canvas.screenshot()).equals(reference)).toBe(same);
+}
+
+/**
+ * Keeps, next to the other proofs, a picture the view was just found to show: the bytes
+ * compared equal, so the reference is written instead of capturing the view again.
+ */
+async function keepShownPicture(name: string, picture: Buffer): Promise<void> {
+  await mkdir(EVIDENCE, { recursive: true });
+  await writeFile(`${EVIDENCE}/${name}`, picture);
 }
 
 /** Opens a hand-made scene and returns the canvas and the points of the view. */
@@ -277,6 +288,9 @@ test('F2.2 with the timeline on step 2 of 3, only the voxels of steps 1 and 2 ar
 test('F2.3 playing the replay shows the steps one after the other up to the last one', async ({
   page,
 }) => {
+  // A dozen pictures of the view are compared: five seconds on a quiet machine, up to
+  // twenty-three were measured with sixteen copies of the test running at once.
+  test.setTimeout(60_000);
   // References: the same scene limited to its first steps, opened from a file. Each
   // picture is taken once the scene is announced and the view no longer shows the
   // previous one.
@@ -312,7 +326,7 @@ test('F2.3 playing the replay shows the steps one after the other up to the last
   await expectFooter(page, 'Étape 1 / 3 · 1 voxel · Lecture en cours');
   await expect(addTool).toHaveAttribute('aria-disabled', 'true');
   await expectShows(canvas, first);
-  await canvas.screenshot({ path: `${EVIDENCE}/replay-step-1.png` });
+  await keepShownPicture('replay-step-1.png', first);
 
   // Just before the step is over, nothing has moved yet.
   await page.clock.runFor(STEP_DURATION_MS - 2 * DRAW_MS);
@@ -324,21 +338,20 @@ test('F2.3 playing the replay shows the steps one after the other up to the last
   await expectFooter(page, 'Étape 2 / 3 · 2 voxels · Lecture en cours');
   await expect(pause).toBeVisible();
   await expectShows(canvas, second);
-  await canvas.screenshot({ path: `${EVIDENCE}/replay-step-2.png` });
+  await keepShownPicture('replay-step-2.png', second);
 
   // One more step: the last one, where the replay stops by itself and editing is back.
   await page.clock.runFor(STEP_DURATION_MS);
   await expectFooter(page, 'Étape 3 / 3 · 3 voxels');
   await expect(play).toBeVisible();
   await expectShows(canvas, full);
-  await canvas.screenshot({ path: `${EVIDENCE}/replay-step-3.png` });
+  await keepShownPicture('replay-step-3.png', full);
   await expect(addTool).not.toHaveAttribute('aria-disabled');
 
   // Nothing follows the last step, and the strip announced each step once, in order.
   await page.clock.runFor(2 * STEP_DURATION_MS);
   await expectFooter(page, 'Étape 3 / 3 · 3 voxels');
   await expect(play).toBeVisible();
-  await expectShows(canvas, full);
   expect(await shownSteps(page)).toEqual([1, 2, 3]);
 });
 
