@@ -1144,50 +1144,40 @@ test('F9.1d every tool edits the scene while the preview is shown, undo and redo
   expect(errors).toEqual([]);
 });
 
-/**
- * KNOWN FAULT. On a 256-voxel grid, the soft edge of the shadow of a small model is drawn
- * as a regular dither of dots, visible at the size of the screen and plain in a ×2
- * capture, and the penumbra on a lit inner wall is stippled the same way. The shadow map
- * covers the whole grid, so a small model gets few texels and the filter radius, in
- * texels, spreads over most of a voxel. On a 16-voxel grid the same edge is smooth (grain
- * 0.3 level, against 2.2 here). Fix in `render-config.ts` / `shadow-frustum.ts` (frame
- * the shadow on the voxels, not on the grid) or by a smoother filter.
- */
-test.fail(
-  'F9.1f the soft edge of the shadow of a small model on a 256-voxel grid is smooth, without a dither pattern',
-  async ({ page }) => {
-    test.setTimeout(PREVIEW_TEST_TIMEOUT_MS);
-    const canvas = await openEditor(page);
-    const { away } = await viewportPoints(canvas);
-    // A hollow tower of 6 × 6 × 6 voxels in the middle of the grid.
-    const tower: FileVoxel[] = [];
-    for (let y = 0; y < 6; y += 1) {
-      for (let x = 120; x < 126; x += 1) {
-        for (let z = 120; z < 126; z += 1) {
-          if (y === 0 || x === 120 || x === 125 || z === 120 || z === 125) {
-            tower.push({ x, y, z, color: 20, step: 1 });
-          }
+test('F9.1f the soft edge of the shadow of a small model on a 256-voxel grid is smooth, without a dither pattern', async ({
+  page,
+}) => {
+  test.setTimeout(PREVIEW_TEST_TIMEOUT_MS);
+  const canvas = await openEditor(page);
+  const { away } = await viewportPoints(canvas);
+  // A hollow tower of 6 × 6 × 6 voxels in the middle of the grid.
+  const tower: FileVoxel[] = [];
+  for (let y = 0; y < 6; y += 1) {
+    for (let x = 120; x < 126; x += 1) {
+      for (let z = 120; z < 126; z += 1) {
+        if (y === 0 || x === 120 || x === 125 || z === 120 || z === 125) {
+          tower.push({ x, y, z, color: 20, step: 1 });
         }
       }
     }
-    await openScene(
-      page,
-      { size: { x: 256, y: 64, z: 256 }, voxels: tower },
-      'Étape 1 / 1',
-    );
-    await page.mouse.move(away.x, away.y);
-    await showPreview(page, canvas);
-    // Close in on the tower with the keyboard, then capture it at twice the size.
-    for (let press = 0; press < 18; press += 1) await page.keyboard.press('+');
-    await page.mouse.move(away.x, away.y);
-    await settledScreenshot(canvas);
-    const file = await capture(page, 'double');
-    await writeFile(`${EVIDENCE}/f9-1f-grid-256-capture-x2.png`, file.bytes);
-    // The edge of the shadow, to the right of the tower, in the ×2 file.
-    const penumbra: PixelBox = { left: 1100, top: 1060, right: 1300, bottom: 1220 };
-    expect(measureGrain(file.bytes, penumbra)).toBeLessThan(1);
-  },
-);
+  }
+  await openScene(
+    page,
+    { size: { x: 256, y: 64, z: 256 }, voxels: tower },
+    'Étape 1 / 1',
+  );
+  await page.mouse.move(away.x, away.y);
+  await showPreview(page, canvas);
+  // Close in on the tower with the keyboard, then capture it at twice the size.
+  for (let press = 0; press < 18; press += 1) await page.keyboard.press('+');
+  await page.mouse.move(away.x, away.y);
+  await settledScreenshot(canvas);
+  const file = await capture(page, 'double');
+  await writeFile(`${EVIDENCE}/f9-1f-grid-256-capture-x2.png`, file.bytes);
+  // The edge of the shadow, to the right of the tower, in the ×2 file.
+  const penumbra: PixelBox = { left: 1100, top: 1060, right: 1300, bottom: 1220 };
+  expect(measureGrain(file.bytes, penumbra)).toBeLessThan(1);
+});
 
 test('F9.1e in the preview, a step shown earlier is the picture of the scene that only holds those steps, with no shadow or occlusion left by the hidden voxels', async ({
   page,
@@ -1608,30 +1598,20 @@ test('F9.2h the file is named after the scene, with the characters a file name c
   expect(errors).toEqual([]);
 });
 
-/**
- * KNOWN FAULT. The message of a capture names the file: with a scene name made of a very
- * long word, the name runs out of the message box, over its close button (the box has no
- * `overflow-wrap`). Cosmetic. Fix in `src/components/ui/toast.css` (`.toast__message`).
- */
-test.fail(
-  'F9.2i the message of a capture keeps a very long scene name inside its box',
-  async ({ page }) => {
-    test.setTimeout(PREVIEW_TEST_TIMEOUT_MS);
-    answerConfirmations(page, 'accept');
-    await openEditor(page);
-    await recordNotices(page);
-    await openScene(
-      page,
-      { name: 'a'.repeat(400), voxels: houseVoxels(1) },
-      'Étape 1 / 1',
-    );
-    const file = await capture(page);
-    expect(file.fileName.startsWith('aaaa')).toBe(true);
-    await keepPageWithMessages(page, `${EVIDENCE}/f9-2i-long-name-message.png`);
-    // The text may not end beyond the right edge of its box.
-    expect((await recordedNotice(page, 'capturé')).overflow).toBeLessThanOrEqual(0);
-  },
-);
+test('F9.2i the message of a capture keeps a very long scene name inside its box', async ({
+  page,
+}) => {
+  test.setTimeout(PREVIEW_TEST_TIMEOUT_MS);
+  answerConfirmations(page, 'accept');
+  await openEditor(page);
+  await recordNotices(page);
+  await openScene(page, { name: 'a'.repeat(400), voxels: houseVoxels(1) }, 'Étape 1 / 1');
+  const file = await capture(page);
+  expect(file.fileName.startsWith('aaaa')).toBe(true);
+  await keepPageWithMessages(page, `${EVIDENCE}/f9-2i-long-name-message.png`);
+  // The text may not end beyond the right edge of its box.
+  expect((await recordedNotice(page, 'capturé')).overflow).toBeLessThanOrEqual(0);
+});
 
 // ---------------------------------------------------------------------------------------
 // F9.3 — the preview cannot start
@@ -1910,87 +1890,69 @@ test('F9.3b without WebGL 2, a full-screen message replaces the editor and nothi
   expect(errors).toEqual([]);
 });
 
-/**
- * KNOWN FAULT. The preview is checked on its first image only. A draw that fails later
- * (here: from the fifth offscreen draw on, the first frame shown after the check) is not
- * caught: the page throws on every frame, the switch stays on, no message appears and the
- * viewport is left in whatever state the failed frame left it in. The expected behavior,
- * asserted here, is the one of the failures of the first image: a message, the switch off
- * and disabled, the editing view back. Fix in `viewport-engine.ts` (`drawFrame`).
- */
-test.fail(
-  'F9.3c a draw that fails after the first image also sends the viewport back to the editing view with a message',
-  async ({ page }) => {
-    test.setTimeout(PREVIEW_TEST_TIMEOUT_MS);
-    await page.addInitScript(() => {
-      const original: unknown = Reflect.get(
-        WebGL2RenderingContext.prototype,
-        'drawElements',
-      );
-      if (typeof original !== 'function') return;
-      let drawn = 0;
-      Reflect.set(
-        WebGL2RenderingContext.prototype,
-        'drawElements',
-        function (this: WebGL2RenderingContext, ...args: unknown[]): unknown {
-          if (this.getParameter(this.FRAMEBUFFER_BINDING) !== null) {
-            drawn += 1;
-            if (drawn >= 5) throw new Error('Simulated draw failure.');
-          }
-          const result: unknown = Reflect.apply(original, this, args);
-          return result;
-        },
-      );
-    });
-    answerConfirmations(page, 'accept');
-    const canvas = await openEditor(page);
-    await openScene(page, { voxels: houseVoxels() }, 'Étape 3 / 3');
-    await clickPreviewSwitch(page, canvas);
-    await expect(message(page, 'status', 'Aperçu maquette indisponible')).toHaveCount(1, {
-      timeout: 5000,
-    });
-    await expect(previewSwitch(page)).toHaveAttribute('aria-disabled', 'true');
-  },
-);
+test('F9.3c a draw that fails after the first image also sends the viewport back to the editing view with a message', async ({
+  page,
+}) => {
+  test.setTimeout(PREVIEW_TEST_TIMEOUT_MS);
+  await page.addInitScript(() => {
+    const original: unknown = Reflect.get(
+      WebGL2RenderingContext.prototype,
+      'drawElements',
+    );
+    if (typeof original !== 'function') return;
+    let drawn = 0;
+    Reflect.set(
+      WebGL2RenderingContext.prototype,
+      'drawElements',
+      function (this: WebGL2RenderingContext, ...args: unknown[]): unknown {
+        if (this.getParameter(this.FRAMEBUFFER_BINDING) !== null) {
+          drawn += 1;
+          if (drawn >= 5) throw new Error('Simulated draw failure.');
+        }
+        const result: unknown = Reflect.apply(original, this, args);
+        return result;
+      },
+    );
+  });
+  answerConfirmations(page, 'accept');
+  const canvas = await openEditor(page);
+  await openScene(page, { voxels: houseVoxels() }, 'Étape 3 / 3');
+  await clickPreviewSwitch(page, canvas);
+  await expect(message(page, 'status', 'Aperçu maquette indisponible')).toHaveCount(1, {
+    timeout: 5000,
+  });
+  await expect(previewSwitch(page)).toHaveAttribute('aria-disabled', 'true');
+});
 
-/**
- * KNOWN FAULT. When the preview cannot start, the capture falls back on the editing view
- * "without grid" (design.md, "Capture PNG"), but the darker patch under the grid (the
- * footprint of the scene on the table) is still drawn: the table of the file is not even
- * as it is in a capture of the preview, which the design asks for in every capture. Fix in
- * `stage.ts` / `viewport-engine.ts` (`capturePng`): hide the footprint for a captured
- * image whatever the rendering.
- */
-test.fail(
-  'F9.3d the capture made in the editing view because the preview cannot start shows an even table, without the patch of the grid footprint',
-  async ({ page }) => {
-    test.setTimeout(PREVIEW_TEST_TIMEOUT_MS);
-    answerConfirmations(page, 'accept');
-    await page.addInitScript(removeFloatColorBuffers);
-    const canvas = await openEditor(page);
-    await openScene(page, { voxels: houseVoxels(1) }, 'Étape 1 / 1');
-    await clickPreviewSwitch(page, canvas);
-    const fallback = await capture(page);
-    await keepPageWithMessages(page, `${EVIDENCE}/f9-3d-fallback-capture-page.png`);
+test('F9.3d the capture made in the editing view because the preview cannot start shows an even table, without the patch of the grid footprint', async ({
+  page,
+}) => {
+  test.setTimeout(PREVIEW_TEST_TIMEOUT_MS);
+  answerConfirmations(page, 'accept');
+  await page.addInitScript(removeFloatColorBuffers);
+  const canvas = await openEditor(page);
+  await openScene(page, { voxels: houseVoxels(1) }, 'Étape 1 / 1');
+  await clickPreviewSwitch(page, canvas);
+  const fallback = await capture(page);
+  await keepPageWithMessages(page, `${EVIDENCE}/f9-3d-fallback-capture-page.png`);
 
-    // Two blocks of the same row of the table, far below the model, side by side across the
-    // border of the footprint of the 16-voxel grid. In the picture of the preview they
-    // differ by the lighting alone, which hardly changes over twenty pixels.
-    const outside = measureRegion(fallback.bytes, {
-      left: 361,
-      top: 612,
-      right: 376,
-      bottom: 628,
-    });
-    const inside = measureRegion(fallback.bytes, {
-      left: 386,
-      top: 612,
-      right: 401,
-      bottom: 628,
-    });
-    expect(Math.abs(inside.mean - outside.mean)).toBeLessThan(2);
-  },
-);
+  // Two blocks of the same row of the table, far below the model, side by side across the
+  // border of the footprint of the 16-voxel grid. In the picture of the preview they
+  // differ by the lighting alone, which hardly changes over twenty pixels.
+  const outside = measureRegion(fallback.bytes, {
+    left: 361,
+    top: 612,
+    right: 376,
+    bottom: 628,
+  });
+  const inside = measureRegion(fallback.bytes, {
+    left: 386,
+    top: 612,
+    right: 401,
+    bottom: 628,
+  });
+  expect(Math.abs(inside.mean - outside.mean)).toBeLessThan(2);
+});
 
 // ---------------------------------------------------------------------------------------
 // Keyboard, layout

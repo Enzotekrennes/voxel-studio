@@ -72,6 +72,9 @@ describe('sentences shown to the user', () => {
     expect(maquetteUnavailableMessage('initialization-failed')).toBe(
       "Aperçu maquette indisponible : l'aperçu n'a pas pu démarrer sur cette carte graphique ou ce navigateur. Le mode édition reste utilisable.",
     );
+    expect(maquetteUnavailableMessage('drawing-failed')).toBe(
+      "Aperçu maquette indisponible : l'aperçu a cessé de fonctionner sur cette carte graphique ou ce navigateur. Le mode édition reste utilisable.",
+    );
   });
 
   test('the statement is the message without what still works, to be completed', () => {

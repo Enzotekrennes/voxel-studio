@@ -2,7 +2,8 @@
  * Stage of the viewport: everything around the voxels. Builds the radial backdrop, the
  * table top with the grid footprint, the grid lines, the axis lines and the lights, and
  * prepares what the maquette preview adds to them: the shadow of the key light, fitted to
- * the scene, and the depth of the table, which the screen-space ambient occlusion reads.
+ * the grid then aimed at the model shown, and the depth of the table, which the
+ * screen-space ambient occlusion reads.
  * Exposes `createStage` and the `Stage` it returns. Voxel meshes, camera, renderer and
  * the choice of what each render mode draws are handled by `viewport-engine.ts`.
  */
@@ -28,7 +29,8 @@ import {
 
 import type { Vec3 } from '../scene';
 
-import { fitShadowFrustum } from './maquette/shadow-frustum';
+import type { ModelBounds } from './maquette/model-bounds';
+import { fitShadowFrustum, zoomShadowWindow } from './maquette/shadow-frustum';
 import {
   AXIS_OPACITY,
   FILL_LIGHT_INTENSITY,
@@ -45,6 +47,7 @@ import {
   SHADOW_FRUSTUM_MARGIN,
   SHADOW_INTENSITY,
   SHADOW_MAP_SIZE,
+  SHADOW_MAX_ZOOM,
   SHADOW_RADIUS,
   TABLE_FADE_START,
   TABLE_FADE_STOP_COUNT,
@@ -57,8 +60,9 @@ import type { SceneColors } from './scene-colors';
 /** The objects that dress the scene around the voxels. */
 export interface Stage {
   /**
-   * Table, footprint, grid, axes and lights, to add to the rendered scene. The table and
-   * its footprint are on the model layer, the grid and the axes on the guide layer (see
+   * Table, footprint, grid, axes and lights, to add to the rendered scene. The table is
+   * on the model layer; its darker footprint under the grid, the grid and the axes are
+   * on the guide layer, which only the editing view on screen draws (see
    * `render-layers.ts`); the lights shine on every layer.
    */
   readonly group: Group;
@@ -72,14 +76,25 @@ export interface Stage {
    *
    * @param enabled - `true` for the maquette preview (and the PNG capture drawn like
    *   it): the key light casts shadows, the table writes its depth, so that the voxels
-   *   standing on it darken it where they touch it, the darker footprint of the grid is
-   *   hidden (a plain table) and the lights take the balance of the preview, a brighter
-   *   key and a dimmer fill. `false` (the state of a new stage) for the editing view: no
-   *   shadow, nothing lying on the table plane writes depth, the footprint marks the
-   *   editable area and the lights take their editing intensities.
+   *   standing on it darken it where they touch it, and the lights take the balance of
+   *   the preview, a brighter key and a dimmer fill. `false` (the state of a new stage)
+   *   for the editing view: no shadow, nothing lying on the table plane writes depth and
+   *   the lights take their editing intensities.
    * @remarks The shadows are only drawn while the renderer has its shadow map enabled.
    */
   setMaquetteRendering(enabled: boolean): void;
+  /**
+   * Aims the shadow map of the key light at the model shown: at the whole grid when the
+   * model fills most of it, at a window zoomed in on the model otherwise, so that a
+   * small model on a large grid keeps a finely drawn shadow (see `zoomShadowWindow`).
+   * The light itself does not move: the lighting is the same whatever the model.
+   *
+   * @param bounds - Box of the voxels shown, in scene units; `null` when none is shown.
+   * @remarks Only changes what the next drawing of the shadow map covers: call it each
+   *   time the voxels shown changed, before that drawing, never between two frames that
+   *   reuse the same shadow map.
+   */
+  frameShadowOn(bounds: ModelBounds | null): void;
   /**
    * Releases the GPU resources of the stage (geometries, materials, textures and the
    * shadow map).
@@ -240,9 +255,10 @@ function gridLinePoints(size: Vec3): { minor: number[]; major: number[] } {
  * light from the upper front left and a hemisphere fill. The stage starts in the editing
  * look, without cast shadows; see `Stage.setMaquetteRendering`.
  *
- * The key light stands where its shadow camera, fitted to the grid, needs it. Only its
- * direction matters to the lighting: both render modes are lit from the same side, with
- * their own balance between the key light and the fill.
+ * The key light stands where its shadow camera, fitted to the grid, needs it, and stays
+ * there; `Stage.frameShadowOn` then narrows what the shadow map covers to the model. Only
+ * the direction of the light matters to the lighting: both render modes are lit from the
+ * same side, with their own balance between the key light and the fill.
  *
  * @param size - Scene size in voxels; y is the height.
  * @param colors - Scene colors read from the design tokens.
@@ -293,7 +309,6 @@ export function createStage(size: Vec3, colors: SceneColors): Stage {
     RENDER_ORDER_FOOTPRINT,
   );
   table.receiveShadow = true;
-  footprint.receiveShadow = true;
 
   // Same plane as the table, depth only: it lets the ambient occlusion of the preview
   // see the table. Transparent, so that it is sorted with the flat layers, after the
@@ -365,7 +380,9 @@ export function createStage(size: Vec3, colors: SceneColors): Stage {
   shadow.camera.far = frustum.far;
   shadow.camera.updateProjectionMatrix();
 
-  const guides = [minorGrid, majorGrid, axes];
+  // The footprint marks the editable area, as the grid it carries does: a guide too, so
+  // that a captured image shows a plain table whatever it is rendered with.
+  const guides = [footprint, minorGrid, majorGrid, axes];
   for (const guide of guides) setLayer(guide, GUIDE_LAYER);
   // The lights shine on every layer: a pass that draws the overlays alone then sees the
   // same lights as the others. With lights that come and go from one pass to the next,
@@ -373,17 +390,28 @@ export function createStage(size: Vec3, colors: SceneColors): Stage {
   fillLight.layers.enableAll();
   keyLight.layers.enableAll();
 
-  const drawables = [table, footprint, tableDepth, ...guides];
+  const drawables = [table, tableDepth, ...guides];
   // The target of a light only moves it once it is part of the scene.
   group.add(...drawables, fillLight, keyLight, keyLight.target);
 
   return {
     group,
     backdrop,
+    frameShadowOn(bounds) {
+      const window = zoomShadowWindow(frustum, towardLight, bounds, {
+        margin: SHADOW_FRUSTUM_MARGIN,
+        mapSize: SHADOW_MAP_SIZE,
+        maxZoom: SHADOW_MAX_ZOOM,
+      });
+      shadow.camera.left = window.left;
+      shadow.camera.right = window.right;
+      shadow.camera.bottom = window.bottom;
+      shadow.camera.top = window.top;
+      shadow.camera.updateProjectionMatrix();
+    },
     setMaquetteRendering(enabled) {
       keyLight.castShadow = enabled;
       tableDepth.visible = enabled;
-      footprint.visible = !enabled;
       keyLight.intensity = enabled ? MAQUETTE_KEY_LIGHT_INTENSITY : KEY_LIGHT_INTENSITY;
       fillLight.intensity = enabled
         ? MAQUETTE_FILL_LIGHT_INTENSITY

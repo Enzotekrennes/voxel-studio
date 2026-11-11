@@ -30,6 +30,12 @@ export interface TopBarProps {
   readonly fileActions: FileActions;
   /** File action running now, shown in its loading state; `null` when none. */
   readonly pendingAction: FileActionId | null;
+  /**
+   * Whether the 3D view is running. While it is not (before its first start, or while
+   * the message of a failed start replaces it), the switch of the maquette preview is
+   * off and disabled: there is nothing to show the preview in.
+   */
+  readonly viewportReady: boolean;
   /** Runs a file action that has a handler. */
   readonly onFileAction: (id: FileActionId) => void;
   /** Opens the "Nouvelle scène" dialog. */
@@ -84,31 +90,45 @@ function SceneStatus() {
   );
 }
 
+/** Why the switch of the preview is disabled while the 3D view is not running. */
+const VIEWPORT_DOWN_REASON = "Indisponible : la vue 3D n'a pas démarré";
+
+/** Props of {@link MaquetteToggle}. */
+interface MaquetteToggleProps {
+  /** Whether the 3D view is running; see `TopBarProps.viewportReady`. */
+  readonly viewportReady: boolean;
+}
+
 /**
  * Switch between the editing view and the maquette preview of the viewport. Editing
  * goes on in both. Once the preview turned out unable to run on the graphics card, the
- * switch is off and disabled, with the reason in its tooltip. Its label shows from
- * 1440px of window width, the reference layout, where the capture buttons give it their
- * room (see {@link CaptureButtons}); below, the labelled buttons leave it none, and the
- * scene name would be squeezed out: the name of the switch is then in its tooltip.
+ * switch is off and disabled, with the reason in its tooltip. It is off and disabled
+ * too, with its own reason, while the 3D view is not running: the mode chosen is kept
+ * for when the view starts. Its label shows from 1440px of window width, the reference
+ * layout, where the capture buttons give it their room (see {@link CaptureButtons});
+ * below, the labelled buttons leave it none, and the scene name would be squeezed out:
+ * the name of the switch is then in its tooltip.
  *
+ * @param props - See {@link MaquetteToggleProps}.
  * @returns The switch.
  */
-function MaquetteToggle() {
+function MaquetteToggle({ viewportReady }: MaquetteToggleProps) {
   const mode = useRenderModeStore((state) => state.mode);
   const availability = useRenderModeStore((state) => state.availability);
+  let disabledReason: string | undefined;
+  if (!availability.available) {
+    disabledReason = maquetteUnavailableReasonText(availability.reason);
+  } else if (!viewportReady) {
+    disabledReason = VIEWPORT_DOWN_REASON;
+  }
   return (
     <Toggle
       label="Aperçu maquette"
-      checked={mode === 'maquette'}
+      checked={viewportReady && mode === 'maquette'}
       labelVisibility="reference-only"
       tooltipPlacement="bottom-end"
-      disabled={!availability.available}
-      disabledReason={
-        availability.available
-          ? undefined
-          : maquetteUnavailableReasonText(availability.reason)
-      }
+      disabled={disabledReason !== undefined}
+      disabledReason={disabledReason}
       onChange={(checked) => {
         renderModeStore.getState().setMode(checked ? 'maquette' : 'edit');
       }}
@@ -199,6 +219,7 @@ function CaptureButtons({
 export function TopBar({
   fileActions,
   pendingAction,
+  viewportReady,
   onFileAction,
   onNewScene,
   onShowShortcuts,
@@ -309,7 +330,7 @@ export function TopBar({
       </div>
 
       <div className="topbar__end">
-        <MaquetteToggle />
+        <MaquetteToggle viewportReady={viewportReady} />
         <CaptureButtons
           fileActions={fileActions}
           pendingAction={pendingAction}

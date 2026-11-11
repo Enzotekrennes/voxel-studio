@@ -36,6 +36,15 @@ const engineCalls = vi.hoisted(() => ({
   renderModes: [] as string[],
   /** Why the stub engines cannot show the maquette preview; `null` when they can. */
   maquetteFailure: null as string | null,
+  /** Whether the stub viewport fails to start, as an engine that cannot be created. */
+  viewportFailure: false,
+  /**
+   * Makes the live stub engine lose the maquette preview it shows, as a frame that
+   * cannot be drawn does; set by the stub viewport.
+   */
+  loseMaquette: (reason: string): void => {
+    throw new Error(`No stub engine to lose the preview (${reason}).`);
+  },
 }));
 
 vi.mock('../viewport', async (importOriginal) => {
@@ -44,8 +53,17 @@ vi.mock('../viewport', async (importOriginal) => {
   /** Stand-in of the viewport: hands a minimal engine to the shell, draws nothing. */
   function StubViewport({ scene, onEngineChange }: ViewportProps) {
     useEffect(() => {
+      if (engineCalls.viewportFailure) throw new Error('Simulated: no WebGL context.');
       engineCalls.mounts += 1;
       let availability: MaquetteAvailability = { available: true };
+      const lostListeners = new Set<() => void>();
+      engineCalls.loseMaquette = (reason) => {
+        availability = {
+          available: false,
+          reason: reason as MaquetteUnavailableReason,
+        };
+        for (const listener of lostListeners) listener();
+      };
       const engine = {
         scene,
         canvas: document.createElement('canvas'),
@@ -63,6 +81,12 @@ vi.mock('../viewport', async (importOriginal) => {
             return 'edit';
           }
           return mode;
+        },
+        onMaquetteLost: (listener: () => void) => {
+          lostListeners.add(listener);
+          return () => {
+            lostListeners.delete(listener);
+          };
         },
         pointerRay: () => null,
         setCursor: () => undefined,
@@ -126,6 +150,7 @@ beforeEach(() => {
   engineCalls.symmetryPlanes = null;
   engineCalls.renderModes = [];
   engineCalls.maquetteFailure = null;
+  engineCalls.viewportFailure = false;
   renderModeStore.setState({ mode: 'edit', availability: { available: true } });
   for (const axis of ['x', 'y', 'z'] as const) {
     editingStore.getState().setSymmetryAxis(axis, false);
@@ -872,6 +897,83 @@ describe('top bar', () => {
     );
     layVoxel(0, 0);
     expect(openScene().grid.getVoxel(0, 0, 0).color).toBe(5);
+  });
+
+  test('when the preview stops working on a later frame, says so once, turns the switch off and disables it with the reason', () => {
+    render(<EditorShell />);
+    const preview = screen.getByRole('switch', { name: 'Aperçu maquette' });
+    fireEvent.click(preview);
+    expect(preview).toHaveAttribute('aria-checked', 'true');
+
+    act(() => {
+      engineCalls.loseMaquette('drawing-failed');
+    });
+
+    expect(preview).toHaveAttribute('aria-checked', 'false');
+    expect(preview).toHaveAttribute('aria-disabled', 'true');
+    expect(preview).toHaveAccessibleDescription(
+      "Aperçu maquette · Indisponible : l'aperçu a cessé de fonctionner sur cette carte graphique ou ce navigateur",
+    );
+    expect(screen.getByRole('status')).toHaveTextContent(
+      "Aperçu maquette indisponible : l'aperçu a cessé de fonctionner sur cette carte graphique ou ce navigateur. Le mode édition reste utilisable.",
+    );
+    expect(engineCalls.renderModes).toEqual(['edit', 'maquette', 'edit']);
+
+    fireEvent.click(preview);
+    expect(engineCalls.renderModes).toHaveLength(3);
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+  });
+
+  test('while the 3D view has not started, the switch of the preview is off and disabled with the reason, and works once the view starts', () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    engineCalls.viewportFailure = true;
+    render(<EditorShell />);
+    expect(screen.getByRole('alert')).toHaveTextContent("La vue 3D n'a pas pu démarrer.");
+    const preview = screen.getByRole('switch', { name: 'Aperçu maquette' });
+
+    expect(preview).toHaveAttribute('aria-checked', 'false');
+    expect(preview).toHaveAttribute('aria-disabled', 'true');
+    expect(preview).toHaveAccessibleDescription(
+      "Aperçu maquette · Indisponible : la vue 3D n'a pas démarré",
+    );
+    fireEvent.click(preview);
+    expect(preview).toHaveAttribute('aria-checked', 'false');
+    expect(renderModeStore.getState().mode).toBe('edit');
+    // Nothing says the preview itself is at fault: it was never tried.
+    expect(renderModeStore.getState().availability).toEqual({ available: true });
+    expect(screen.queryByRole('status')).toBeNull();
+
+    engineCalls.viewportFailure = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Réessayer' }));
+    expect(preview).not.toHaveAttribute('aria-disabled');
+    fireEvent.click(preview);
+    expect(preview).toHaveAttribute('aria-checked', 'true');
+    expect(engineCalls.renderModes).toEqual(['edit', 'maquette']);
+    consoleError.mockRestore();
+  });
+
+  test('a preview chosen before the 3D view failed to start shows as off while the view is down, and comes back with it', () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    render(<EditorShell />);
+    const preview = screen.getByRole('switch', { name: 'Aperçu maquette' });
+    fireEvent.click(preview);
+    expect(preview).toHaveAttribute('aria-checked', 'true');
+
+    // The viewport of the next scene cannot start.
+    engineCalls.viewportFailure = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Nouveau' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Créer la scène' }));
+    expect(screen.getByRole('alert')).toHaveTextContent("La vue 3D n'a pas pu démarrer.");
+    expect(preview).toHaveAttribute('aria-checked', 'false');
+    expect(preview).toHaveAttribute('aria-disabled', 'true');
+
+    engineCalls.viewportFailure = false;
+    engineCalls.renderModes = [];
+    fireEvent.click(screen.getByRole('button', { name: 'Réessayer' }));
+    expect(preview).toHaveAttribute('aria-checked', 'true');
+    expect(preview).not.toHaveAttribute('aria-disabled');
+    expect(engineCalls.renderModes).toEqual(['maquette']);
+    consoleError.mockRestore();
   });
 
   test('opens the shortcut help with "?" and closes it with Fermer', () => {

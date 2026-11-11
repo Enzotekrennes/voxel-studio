@@ -143,6 +143,9 @@ function Editor({
   const [pendingAction, setPendingAction] = useState<FileActionId | null>(null);
   const viewportRef = useRef<HTMLElement>(null);
   const engineRef = useRef<ViewportEngine | null>(null);
+  // Whether the 3D view has an engine: it has none before its first start, nor while
+  // the message of a failed start replaces it.
+  const [viewportReady, setViewportReady] = useState(false);
   const detachControllers = useRef<(() => void) | null>(null);
   const rebuildFrame = useRef<number | null>(null);
 
@@ -174,6 +177,7 @@ function Editor({
     detachControllers.current?.();
     detachControllers.current = null;
     engineRef.current = engine;
+    setViewportReady(engine !== null);
     if (engine === null) return;
     const detachEditing = attachEditingController(engine);
     const detachSteps = attachStepsController(engine);
@@ -262,6 +266,7 @@ function Editor({
         <TopBar
           fileActions={fileActions}
           pendingAction={pendingAction}
+          viewportReady={viewportReady}
           onFileAction={runFileAction}
           onNewScene={() => {
             setDialog('newScene');

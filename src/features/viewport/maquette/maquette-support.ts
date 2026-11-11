@@ -3,8 +3,8 @@
  * to say it when it cannot. Exposes the `MaquetteAvailability` answer and its reasons,
  * the capability probe (`probeMaquetteSupport`, a pure function, and
  * `readMaquetteCapabilities`, which reads what it needs from the renderer) and the French
- * sentences shown to the user. Starting the preview itself, and catching what fails
- * there, is done by `viewport-engine.ts`, the first time the preview is asked for.
+ * sentences shown to the user. Starting the preview itself, the first time it is asked
+ * for, and catching what fails there or in a later frame, is done by `viewport-engine.ts`.
  */
 import type { WebGLRenderer } from 'three';
 
@@ -16,7 +16,9 @@ export type MaquetteUnavailableReason =
    */
   | 'float-render-target-unsupported'
   /** The passes of the preview could not be created, or their first image failed. */
-  | 'initialization-failed';
+  | 'initialization-failed'
+  /** The preview started, then one of its later frames could not be drawn. */
+  | 'drawing-failed';
 
 /** Whether the maquette preview can run, with the reason when it cannot. */
 export type MaquetteAvailability =
@@ -84,6 +86,8 @@ const REASON_TEXTS: Readonly<Record<MaquetteUnavailableReason, string>> = {
     'cette carte graphique ou ce navigateur ne gère pas le rendu en haute précision',
   'initialization-failed':
     "l'aperçu n'a pas pu démarrer sur cette carte graphique ou ce navigateur",
+  'drawing-failed':
+    "l'aperçu a cessé de fonctionner sur cette carte graphique ou ce navigateur",
 };
 
 /**

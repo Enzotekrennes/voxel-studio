@@ -80,4 +80,7 @@
   margin: 0;
   font-size: var(--font-size-md);
   line-height: var(--line-height-body);
+  /* A message can quote a name the user typed: a very long word wraps inside the box
+     instead of running over the close button. */
+  overflow-wrap: anywhere;
 }

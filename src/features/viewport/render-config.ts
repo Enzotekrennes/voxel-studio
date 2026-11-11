@@ -199,8 +199,20 @@ export const SHADOW_MAP_SIZE = 2048;
  * edge of a shadow. The design started at about 4, which left the edges of the shadows
  * almost sharp on small scenes; 6 softens them (about 0.2 voxel on a 48-voxel scene,
  * 0.4 on a 128-voxel one) before the 5 samples of the filter turn into visible grain.
+ * Those widths are for a model that fills its grid: a smaller model gets smaller texels,
+ * hence a thinner edge (see `SHADOW_MAX_ZOOM`).
  */
 export const SHADOW_RADIUS = 6;
+
+/**
+ * Largest factor by which the shadow map zooms in on a model smaller than its grid, a
+ * power of two. Spread over a whole 256-voxel grid, a texel is a fifth of a voxel: the
+ * soft edge of the shadow of a small model, 6 texels of radius, was wider than a voxel
+ * and showed the dither of the filter as soon as the camera came close. 64 is what a
+ * single voxel on the largest grid can use, the margin below included: the cap is never
+ * the limit in practice, it bounds the computation.
+ */
+export const SHADOW_MAX_ZOOM = 64;
 
 /**
  * Share of the key light a shadow removes, 0 (no shadow) to 1. The hemisphere fill still
@@ -218,8 +230,9 @@ export const SHADOW_INTENSITY = 1;
 export const SHADOW_BIAS = -0.0001;
 
 /**
- * Margin kept around the scene in the shadow camera, in voxels: the soft filter reads a
- * few texels around each point, which must stay inside the shadow map.
+ * Margin kept around the scene in the shadow camera, and around the model when the
+ * shadow map zooms in on it, in voxels: the soft filter reads a few texels around each
+ * point, which must stay inside the shadow map.
  */
 export const SHADOW_FRUSTUM_MARGIN = 2;
 

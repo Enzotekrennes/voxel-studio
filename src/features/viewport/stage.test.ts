@@ -1,7 +1,8 @@
 /**
- * Unit tests of the stage around the voxels: what the maquette preview changes on it
- * (plain table without the footprint of the grid, its own balance of the lights) and the
- * fade of the table into the backdrop.
+ * Unit tests of the stage around the voxels: the layer of the footprint of the grid
+ * (a guide, left out of the preview and of every capture), what the maquette preview
+ * changes on the stage (its own balance of the lights, a shadow map aimed at the model)
+ * and the fade of the table into the backdrop.
  */
 import {
   Color,
@@ -20,6 +21,7 @@ import {
   MAQUETTE_KEY_LIGHT_INTENSITY,
   TABLE_FADE_START,
 } from './render-config';
+import { GUIDE_LAYER, MODEL_LAYER } from './render-layers';
 import type { SceneColors } from './scene-colors';
 import { createStage } from './stage';
 
@@ -90,18 +92,20 @@ function intensities(group: Object3D): { key: number; fill: number } {
   return { key: key.intensity, fill: fill.intensity };
 }
 
-test('the footprint of the grid shows in the editing view only: the preview table is plain', () => {
+test('the footprint of the grid is a guide, the table belongs to the model: a picture of the model alone shows a plain table, in both renderings', () => {
   const stage = createStage(SIZE, COLORS);
   const footprint = layerOfColor(stage.group, COLORS.tableFootprint);
   const table = layerOfColor(stage.group, COLORS.table);
-  expect(footprint.visible).toBe(true);
+  const onlyOn = (object: Object3D, layer: number): boolean =>
+    object.layers.mask === 1 << layer;
 
-  stage.setMaquetteRendering(true);
-  expect(footprint.visible).toBe(false);
-  expect(table.visible).toBe(true);
-
-  stage.setMaquetteRendering(false);
-  expect(footprint.visible).toBe(true);
+  for (const maquette of [false, true, false]) {
+    stage.setMaquetteRendering(maquette);
+    expect(onlyOn(footprint, GUIDE_LAYER)).toBe(true);
+    expect(onlyOn(table, MODEL_LAYER)).toBe(true);
+    expect(footprint.visible).toBe(true);
+    expect(table.visible).toBe(true);
+  }
 });
 
 test('the preview lights the scene with its own balance and gives the editing one back', () => {
@@ -122,6 +126,44 @@ test('the preview lights the scene with its own balance and gives the editing on
     key: KEY_LIGHT_INTENSITY,
     fill: FILL_LIGHT_INTENSITY,
   });
+});
+
+test('the shadow map is aimed at the model shown without moving the light, and covers the grid again when asked to', () => {
+  const stage = createStage({ x: 256, y: 64, z: 256 }, COLORS);
+  const light = stage.group.children.find((child) => child instanceof DirectionalLight);
+  if (light === undefined) throw new Error('Missing key light.');
+  const { camera } = light.shadow;
+  const edges = () => ({
+    left: camera.left,
+    right: camera.right,
+    bottom: camera.bottom,
+    top: camera.top,
+  });
+  const whole = edges();
+  const place = [light.position.clone(), light.target.position.clone()];
+  const depth = { near: camera.near, far: camera.far };
+
+  stage.frameShadowOn({
+    min: { x: 120, y: 0, z: 120 },
+    max: { x: 126, y: 6, z: 126 },
+  });
+  const zoomed = edges();
+  expect(zoomed.right - zoomed.left).toBeCloseTo((whole.right - whole.left) / 16, 9);
+  expect(zoomed.top - zoomed.bottom).toBeCloseTo((whole.top - whole.bottom) / 16, 9);
+  expect(zoomed.left).toBeGreaterThan(whole.left);
+  expect(zoomed.right).toBeLessThan(whole.right);
+  // The projection follows: a point at the right edge of the window lands on the edge.
+  expect(camera.projectionMatrix.elements[0]).toBeCloseTo(
+    2 / (zoomed.right - zoomed.left),
+    9,
+  );
+  expect([light.position, light.target.position]).toEqual(place);
+  expect({ near: camera.near, far: camera.far }).toEqual(depth);
+
+  stage.frameShadowOn(null);
+  expect(edges()).toEqual(whole);
+  stage.frameShadowOn({ min: { x: 0, y: 0, z: 0 }, max: { x: 256, y: 64, z: 256 } });
+  expect(edges()).toEqual(whole);
 });
 
 test('the table stays opaque up to the start of its fade, then fades out smoothly to its edge', () => {

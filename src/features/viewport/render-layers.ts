@@ -1,7 +1,7 @@
 /**
  * Layers of the rendered scene: every object belongs to the model (what a maquette is
- * made of), to the guides (grid and axis lines of the editing view) or to the overlays
- * (what shows the next edit). Exposes the three layer numbers, `setLayer` and
+ * made of), to the guides (footprint of the grid on the table, grid and axis lines of the
+ * editing view) or to the overlays (what shows the next edit). Exposes the three layer numbers, `setLayer` and
  * `showLayers`. The engine chooses what a pass draws by showing layers to the camera;
  * see `viewport-engine.ts`.
  */
@@ -15,8 +15,9 @@ import type { Camera, Object3D } from 'three';
 export const MODEL_LAYER = 0;
 
 /**
- * Layer of the guides: grid and axis lines. Drawn in the editing view only: neither in
- * the maquette preview nor in a capture.
+ * Layer of the guides: the darker footprint of the grid on the table, grid and axis
+ * lines. Drawn in the editing view on screen only: neither in the maquette preview nor in
+ * a capture, whatever the capture is rendered with.
  */
 export const GUIDE_LAYER = 1;
 

@@ -1,8 +1,8 @@
 /**
  * Tests of the render mode controller against a stand-in viewport: the mode of the store
  * reaches the viewport at once and after each change, and a viewport that cannot show
- * the maquette preview makes the store fall back to the editing view, with one
- * notification.
+ * the maquette preview, or that loses it on a later frame, makes the store fall back to
+ * the editing view, with one notification.
  */
 import { describe, expect, test, vi } from 'vitest';
 
@@ -17,6 +17,11 @@ import { createRenderModeStore, type RenderMode } from './render-mode-store';
 interface StandInViewport extends RenderModeViewport {
   /** Modes asked for, oldest first. */
   readonly requests: RenderMode[];
+  /**
+   * Makes the viewport lose the preview it shows, as a frame that cannot be drawn does:
+   * the preview becomes unavailable and the listeners are called.
+   */
+  losePreview(reason: MaquetteUnavailableReason): void;
 }
 
 /**
@@ -29,9 +34,20 @@ interface StandInViewport extends RenderModeViewport {
  */
 function createViewport(failure?: MaquetteUnavailableReason): StandInViewport {
   const requests: RenderMode[] = [];
+  const listeners = new Set<() => void>();
   let availability: MaquetteAvailability = { available: true };
   return {
     requests,
+    losePreview(reason) {
+      availability = { available: false, reason };
+      for (const listener of listeners) listener();
+    },
+    onMaquetteLost(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
     get maquetteAvailability() {
       return availability;
     },
@@ -80,6 +96,42 @@ describe('a viewport that can show the maquette preview', () => {
     store.getState().setMode('maquette');
 
     expect(viewport.requests).toEqual(['edit']);
+  });
+});
+
+describe('a viewport that loses the maquette preview while it shows it', () => {
+  test('sends the store back to the editing view, with the reason and one notification', () => {
+    const store = createRenderModeStore();
+    const viewport = createViewport();
+    const onUnavailable = vi.fn();
+    attachRenderModeController(viewport, onUnavailable, store);
+    store.getState().setMode('maquette');
+
+    viewport.losePreview('drawing-failed');
+
+    expect(store.getState().mode).toBe('edit');
+    expect(store.getState().availability).toEqual({
+      available: false,
+      reason: 'drawing-failed',
+    });
+    expect(onUnavailable).toHaveBeenCalledExactlyOnceWith('drawing-failed');
+    expect(store.getState().setMode('maquette')).toBe(false);
+    expect(viewport.requests).toEqual(['edit', 'maquette', 'edit']);
+  });
+
+  test('is no longer listened to once the controller is detached', () => {
+    const store = createRenderModeStore();
+    const viewport = createViewport();
+    const onUnavailable = vi.fn();
+    const detach = attachRenderModeController(viewport, onUnavailable, store);
+    store.getState().setMode('maquette');
+    detach();
+
+    viewport.losePreview('drawing-failed');
+
+    expect(store.getState().mode).toBe('maquette');
+    expect(store.getState().availability).toEqual({ available: true });
+    expect(onUnavailable).not.toHaveBeenCalled();
   });
 });
 

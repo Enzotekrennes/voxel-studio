@@ -1,11 +1,15 @@
 /**
  * Fit of the shadow camera of the key light to a scene: the smallest box, seen from the
- * light, that holds the whole grid and the ground its shadow can reach, so that the
- * shadow map spends its texels on the scene and nowhere else.
- * Exposes `fitShadowFrustum` and the `ShadowFrustum` it returns. Pure computation on
- * plain vectors; `stage.ts` applies the result to the light.
+ * light, that holds the whole grid and the ground its shadow can reach, then the part of
+ * that view the shadow map is spent on, zoomed in on the model when the model is much
+ * smaller than its grid, so that the texels go to the voxels and not to an empty table.
+ * Exposes `fitShadowFrustum` and the `ShadowFrustum` it returns, `zoomShadowWindow` and
+ * the `ShadowWindow` it returns. Pure computation on plain vectors; `stage.ts` applies
+ * the results to the light.
  */
 import type { Vec3 } from '../../scene';
+
+import type { ModelBounds } from './model-bounds';
 
 /** Where the key light stands and what its shadow camera covers. */
 export interface ShadowFrustum {
@@ -30,6 +34,29 @@ export interface ShadowFrustum {
   readonly far: number;
 }
 
+/**
+ * Part of the view of the shadow camera that its shadow map covers: the edges of the
+ * orthographic camera, in its own frame (distances from its axis, in scene units, along
+ * its horizontal axis for `left` and `right`, along its vertical axis for `bottom` and
+ * `top`).
+ */
+export interface ShadowWindow {
+  readonly left: number;
+  readonly right: number;
+  readonly bottom: number;
+  readonly top: number;
+}
+
+/** What {@link zoomShadowWindow} is tuned with. */
+export interface ShadowZoomOptions {
+  /** Space kept around the model inside the window, in voxels; 0 or more. */
+  readonly margin: number;
+  /** Side of the shadow map, in texels: the window is placed on whole texels. */
+  readonly mapSize: number;
+  /** Largest zoom factor, a power of two; 1 never zooms. */
+  readonly maxZoom: number;
+}
+
 /** Dot product of two vectors. */
 function dot(a: Vec3, b: Vec3): number {
   return a.x * b.x + a.y * b.y + a.z * b.z;
@@ -46,6 +73,34 @@ function combine(...terms: readonly (readonly [Vec3, number])[]): Vec3 {
     z += vector.z * factor;
   }
   return { x, y, z };
+}
+
+/**
+ * Works out the horizontal and vertical axes of a camera that looks against a direction
+ * toward the light, with the y axis up: the axes Three.js gives the shadow camera.
+ *
+ * @param towardLight - Unit vector from the scene toward the light.
+ * @returns The two unit axes, in scene coordinates.
+ * @throws RangeError when the light is at or below the table, or straight overhead.
+ */
+function shadowCameraAxes(towardLight: Vec3): { right: Vec3; up: Vec3 } {
+  const horizontal = Math.hypot(towardLight.x, towardLight.z);
+  if (towardLight.y <= 0 || horizontal === 0) {
+    throw new RangeError(
+      `Cannot fit the shadow camera: the light direction (${String(towardLight.x)}, ${String(towardLight.y)}, ${String(towardLight.z)}) must point above the table and not straight up.`,
+    );
+  }
+  const right: Vec3 = {
+    x: towardLight.z / horizontal,
+    y: 0,
+    z: -towardLight.x / horizontal,
+  };
+  const up: Vec3 = {
+    x: towardLight.y * right.z,
+    y: towardLight.z * right.x - towardLight.x * right.z,
+    z: -towardLight.y * right.x,
+  };
+  return { right, up };
 }
 
 /**
@@ -72,23 +127,7 @@ export function fitShadowFrustum(
   towardLight: Vec3,
   margin: number,
 ): ShadowFrustum {
-  const horizontal = Math.hypot(towardLight.x, towardLight.z);
-  if (towardLight.y <= 0 || horizontal === 0) {
-    throw new RangeError(
-      `Cannot fit the shadow camera: the light direction (${String(towardLight.x)}, ${String(towardLight.y)}, ${String(towardLight.z)}) must point above the table and not straight up.`,
-    );
-  }
-  // Axes of a camera that looks against `towardLight` with the y axis up.
-  const right: Vec3 = {
-    x: towardLight.z / horizontal,
-    y: 0,
-    z: -towardLight.x / horizontal,
-  };
-  const up: Vec3 = {
-    x: towardLight.y * right.z,
-    y: towardLight.z * right.x - towardLight.x * right.z,
-    z: -towardLight.y * right.x,
-  };
+  const { right, up } = shadowCameraAxes(towardLight);
 
   const points: Vec3[] = [];
   for (const x of [0, size.x]) {
@@ -122,4 +161,118 @@ export function fitShadowFrustum(
     halfHeight: (along.max - along.min) / 2 + margin,
     far: reach + 2 * margin,
   };
+}
+
+/**
+ * Places the zoomed window along one axis of the shadow camera: centered on the model,
+ * moved to a whole number of texels from the edge of the full view, and kept inside
+ * that view.
+ *
+ * @param low - Lowest coordinate of the model along the axis, in the frame of the camera.
+ * @param high - Highest coordinate of the model along the axis.
+ * @param halfExtent - Half of the full view along the axis.
+ * @param zoom - Zoom factor, a power of two.
+ * @param mapSize - Side of the shadow map, in texels.
+ * @returns The lower and the upper edge of the window along the axis.
+ */
+function placeWindow(
+  low: number,
+  high: number,
+  halfExtent: number,
+  zoom: number,
+  mapSize: number,
+): readonly [number, number] {
+  const extent = (2 * halfExtent) / zoom;
+  const texel = extent / mapSize;
+  const centered = (low + high) / 2 - extent / 2;
+  const steps = Math.round((centered + halfExtent) / texel);
+  const start = -halfExtent + Math.min(Math.max(steps, 0), mapSize * (zoom - 1)) * texel;
+  return [start, start + extent];
+}
+
+/**
+ * Chooses the part of the view of the shadow camera that the shadow map covers, for the
+ * model shown: the whole view when the model fills more than half of it, a window zoomed
+ * in on the model otherwise.
+ *
+ * The light does not move: only the edges of its orthographic camera do. The zoom is a
+ * power of two (the largest that keeps the model and the margin in the window, on both
+ * axes) and the window lies on the texels of the full view divided by that power. A
+ * model that grows or shrinks therefore leaves the shadows of its other voxels drawn on
+ * the same texels until it crosses the next power of two, and a model that fills its grid
+ * is drawn exactly as the full view draws it. Each step of zoom halves the size of a
+ * texel in the scene, and with it the width of the soft edge of the shadows, which is a
+ * number of texels: the softness follows the size of the model instead of the size of an
+ * empty grid.
+ *
+ * Seen from the light, every voxel of the model, and every point the shadow of the model
+ * can reach, lies inside the outline of the box of the model: covering that outline
+ * covers both. The depth range of the camera is left as it was.
+ *
+ * @param frustum - Fit of the shadow camera to the whole grid, from
+ *   {@link fitShadowFrustum}, with the same `towardLight`.
+ * @param towardLight - Unit vector from the scene toward the light.
+ * @param bounds - Box of the voxels shown, inside the grid; `null` when there is none.
+ * @param options - Margin, size of the shadow map and largest zoom.
+ * @returns The edges of the shadow camera. Without a model: the whole view. The margin
+ *   around the model may be short of half a texel, the price of lying on whole texels.
+ * @throws RangeError when the light is at or below the table, or straight overhead.
+ */
+export function zoomShadowWindow(
+  frustum: ShadowFrustum,
+  towardLight: Vec3,
+  bounds: ModelBounds | null,
+  options: ShadowZoomOptions,
+): ShadowWindow {
+  const { halfWidth, halfHeight } = frustum;
+  const whole = {
+    left: -halfWidth,
+    right: halfWidth,
+    bottom: -halfHeight,
+    top: halfHeight,
+  };
+  if (bounds === null) return whole;
+
+  const { right, up } = shadowCameraAxes(towardLight);
+  const across = { min: Infinity, max: -Infinity };
+  const along = { min: Infinity, max: -Infinity };
+  for (const x of [bounds.min.x, bounds.max.x]) {
+    for (const y of [bounds.min.y, bounds.max.y]) {
+      for (const z of [bounds.min.z, bounds.max.z]) {
+        const fromCamera = combine([{ x, y, z }, 1], [frustum.position, -1]);
+        const u = dot(fromCamera, right);
+        const v = dot(fromCamera, up);
+        across.min = Math.min(across.min, u);
+        across.max = Math.max(across.max, u);
+        along.min = Math.min(along.min, v);
+        along.max = Math.max(along.max, v);
+      }
+    }
+  }
+
+  // How many times the model, margin included, fits in the full view, on its tighter axis.
+  const fits = Math.min(
+    (2 * halfWidth) / (across.max - across.min + 2 * options.margin),
+    (2 * halfHeight) / (along.max - along.min + 2 * options.margin),
+    options.maxZoom,
+  );
+  let zoom = 1;
+  while (zoom * 2 <= fits) zoom *= 2;
+  if (zoom === 1) return whole;
+
+  const [left, rightEdge] = placeWindow(
+    across.min,
+    across.max,
+    halfWidth,
+    zoom,
+    options.mapSize,
+  );
+  const [bottom, top] = placeWindow(
+    along.min,
+    along.max,
+    halfHeight,
+    zoom,
+    options.mapSize,
+  );
+  return { left, right: rightEdge, bottom, top };
 }

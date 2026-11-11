@@ -46,7 +46,9 @@ import {
   probeMaquetteSupport,
   readMaquetteCapabilities,
   type MaquetteAvailability,
+  type MaquetteUnavailableReason,
 } from './maquette/maquette-support';
+import { boundsByStep, boundsUpToStep, type StepBounds } from './maquette/model-bounds';
 import { snapshotCanvasAsPng, type PngCapture } from './maquette/png-capture';
 import type { RenderMode } from './maquette/render-mode-store';
 import { pointerRay, type PointerRay } from './pointer-ray';
@@ -115,7 +117,9 @@ const OVERLAY_LAYERS: readonly number[] = [OVERLAY_LAYER];
  *   space ambient occlusion and beveled voxels, without grid nor axes; the hover cursor
  *   and the mirror planes are drawn over it. Its passes are created the first time it is
  *   asked for. On a graphics card that cannot run it, the engine stays in the editing
- *   view and says why (see {@link ViewportEngine.maquetteAvailability}).
+ *   view and says why (see {@link ViewportEngine.maquetteAvailability}); when a later
+ *   frame of the preview cannot be drawn, the engine goes back to the editing view the
+ *   same way (see {@link ViewportEngine.onMaquetteLost}).
  *
  * Mouse: right drag orbits, middle drag (or Shift + right drag) pans, the wheel zooms.
  * The left button is left free for the editing tools.
@@ -148,7 +152,13 @@ export class ViewportEngine {
     this.voxelMaterial.maxVisibleStep,
   );
   private readonly chunkMeshes = new Map<string, Mesh>();
+  /** Box of the voxels of each build step, for each chunk that has a mesh. */
+  private readonly chunkBounds = new Map<string, readonly StepBounds[]>();
   private readonly bufferSize = new Vector2();
+  /** Clear color of the renderer, read before a frame of the preview changes it. */
+  private readonly clearColor = new Color();
+  /** Functions to call when the preview shown on screen stops working. */
+  private readonly maquetteLostListeners = new Set<() => void>();
   /** Passes of the maquette preview, once it was asked for and could start. */
   private pipeline: MaquettePipeline | null = null;
   private availability: MaquetteAvailability = MAQUETTE_AVAILABLE;
@@ -243,7 +253,8 @@ export class ViewportEngine {
    * Whether the maquette preview can run on this viewport, with the reason when it
    * cannot. Nothing is probed before the preview is first asked for, by
    * {@link ViewportEngine.setRenderMode} or by a capture: until then the answer is
-   * "available". Once unavailable, it stays so for the life of the engine.
+   * "available". It also becomes unavailable when a frame of the preview cannot be
+   * drawn. Once unavailable, it stays so for the life of the engine.
    */
   get maquetteAvailability(): MaquetteAvailability {
     return this.availability;
@@ -278,10 +289,29 @@ export class ViewportEngine {
   }
 
   /**
+   * Registers a function called when the maquette preview stops working while it is the
+   * mode shown: a frame of it could not be drawn (the graphics driver threw). When the
+   * function is called, the engine has released the preview, is back in the editing
+   * view, has drawn it, and {@link ViewportEngine.maquetteAvailability} carries the
+   * reason. A preview that fails to start is not announced here:
+   * {@link ViewportEngine.setRenderMode} returns `edit` instead.
+   *
+   * @param listener - Function to call.
+   * @returns A function that removes the listener.
+   */
+  onMaquetteLost(listener: () => void): () => void {
+    this.maquetteLostListeners.add(listener);
+    return () => {
+      this.maquetteLostListeners.delete(listener);
+    };
+  }
+
+  /**
    * Captures the scene as a PNG image, rendered as the maquette preview whatever the
    * mode shown, from the current camera, at the current step threshold, without grid,
    * axes, hover cursor, tool preview nor mirror planes. When the maquette preview cannot
-   * run, the image is the editing view, without those either.
+   * run, or fails on this very image, the image is the editing view, without those
+   * either, on a plain table.
    *
    * @param scale - Size of the image relative to the pixels of the viewport: 1 (the
    *   default) or 2. The size is reduced, proportions kept, when it exceeds what the
@@ -300,7 +330,7 @@ export class ViewportEngine {
       throw new Error('Cannot capture the viewport: its engine is disposed.');
     }
     const { renderer, camera } = this;
-    const rendering: RenderMode = this.startMaquette() ? 'maquette' : 'edit';
+    let rendering: RenderMode = this.startMaquette() ? 'maquette' : 'edit';
     const screen = this.readBufferSize();
     const size = computeCaptureSize(screen, scale, this.readCaptureLimits());
     const resized = size.width !== screen.width || size.height !== screen.height;
@@ -327,6 +357,8 @@ export class ViewportEngine {
         camera.updateProjectionMatrix();
       }
       this.drawFrame(false);
+      // A preview that failed on this image left the editing view in the canvas.
+      rendering = this.rendering;
       snapshot = snapshotCanvasAsPng(this.canvas);
     } finally {
       // Back to what the screen shows, in the same task: the capture is never displayed.
@@ -493,6 +525,8 @@ export class ViewportEngine {
     this.controls.dispose();
     for (const mesh of this.chunkMeshes.values()) mesh.geometry.dispose();
     this.chunkMeshes.clear();
+    this.chunkBounds.clear();
+    this.maquetteLostListeners.clear();
     this.voxelMaterial.material.dispose();
     this.maquetteMaterial.material.dispose();
     this.shadowMaterial.dispose();
@@ -525,29 +559,102 @@ export class ViewportEngine {
   /**
    * Draws one frame now, in the rendering the objects of the scene are set up for.
    *
+   * A frame of the maquette preview that cannot be drawn (the graphics driver throws) is
+   * the last one: the failure is logged, the preview is released and marked unavailable,
+   * the engine goes back to the editing view and the frame is drawn again as that view.
+   * The listeners of {@link ViewportEngine.onMaquetteLost} are then called, when the
+   * preview was the mode shown and not only the rendering of a capture.
+   *
    * @param overlays - Whether to draw what only helps editing: the guides (editing view)
    *   and the overlays. `false` for a captured image.
    */
   private drawFrame(overlays: boolean): void {
-    const { renderer, renderScene, camera } = this;
     if (this.rendering === 'edit' || this.pipeline === null) {
-      showLayers(camera, overlays ? EDIT_VIEW_LAYERS : MODEL_LAYERS);
-      renderer.render(renderScene, camera);
+      this.drawEditFrame(overlays);
       return;
     }
-
-    if (this.shadowsOutdated) {
-      renderer.shadowMap.needsUpdate = true;
-      this.shadowsOutdated = false;
+    try {
+      this.drawMaquetteFrame(overlays);
+      return;
+    } catch (error) {
+      console.error(
+        'A frame of the maquette preview could not be drawn; the viewport goes back to the editing view.',
+        error,
+      );
     }
-    showLayers(camera, MODEL_LAYERS);
-    this.pipeline.render();
-    if (!overlays) return;
-    // Over the image of the pipeline, tested against the depth it left in the canvas.
-    showLayers(camera, OVERLAY_LAYERS);
-    renderer.autoClear = false;
-    renderer.render(renderScene, camera);
-    renderer.autoClear = true;
+    const shown = this.mode === 'maquette';
+    this.releaseMaquette('drawing-failed');
+    this.mode = 'edit';
+    this.applyRendering('edit');
+    this.drawEditFrame(overlays);
+    if (!shown) return;
+    for (const listener of [...this.maquetteLostListeners]) listener();
+  }
+
+  /**
+   * Draws one frame of the editing view into the canvas.
+   *
+   * @param overlays - See {@link ViewportEngine.drawFrame}.
+   */
+  private drawEditFrame(overlays: boolean): void {
+    showLayers(this.camera, overlays ? EDIT_VIEW_LAYERS : MODEL_LAYERS);
+    this.renderer.render(this.renderScene, this.camera);
+  }
+
+  /**
+   * Draws one frame of the maquette preview into the canvas, the shadow map first when
+   * the voxels shown changed since it was drawn: it is then aimed at them again.
+   *
+   * @param overlays - See {@link ViewportEngine.drawFrame}.
+   * @throws Whatever a draw of the preview throws. The renderer is put back first: it
+   *   draws into the canvas again, and clears as it did before the frame.
+   */
+  private drawMaquetteFrame(overlays: boolean): void {
+    const { renderer, renderScene, camera, pipeline } = this;
+    if (pipeline === null) return;
+    const clearColor = renderer.getClearColor(this.clearColor);
+    const clearAlpha = renderer.getClearAlpha();
+    const { autoClear } = renderer;
+    try {
+      if (this.shadowsOutdated) {
+        this.stage.frameShadowOn(
+          boundsUpToStep(
+            this.chunkBounds.values(),
+            this.voxelMaterial.maxVisibleStep.value,
+          ),
+        );
+        renderer.shadowMap.needsUpdate = true;
+        this.shadowsOutdated = false;
+      }
+      showLayers(camera, MODEL_LAYERS);
+      pipeline.render();
+      if (!overlays) return;
+      // Over the image of the pipeline, tested against the depth it left in the canvas.
+      showLayers(camera, OVERLAY_LAYERS);
+      renderer.autoClear = false;
+      renderer.render(renderScene, camera);
+      renderer.autoClear = true;
+    } catch (error) {
+      // A draw that throws stops between two passes: the renderer is still aimed at an
+      // image of the preview, with the clearing of that pass. Left so, the editing view
+      // would be drawn as that image is, without tone mapping nor output encoding.
+      renderer.setRenderTarget(null);
+      renderer.setClearColor(clearColor, clearAlpha);
+      renderer.autoClear = autoClear;
+      throw error;
+    }
+  }
+
+  /**
+   * Releases the passes of the maquette preview and records why it cannot run anymore.
+   * The objects of the scene and the mode shown are left to the caller.
+   *
+   * @param reason - Why the preview is given up.
+   */
+  private releaseMaquette(reason: MaquetteUnavailableReason): void {
+    this.pipeline?.dispose();
+    this.pipeline = null;
+    this.availability = { available: false, reason };
   }
 
   /**
@@ -570,8 +677,8 @@ export class ViewportEngine {
   /**
    * Makes sure the passes of the maquette preview exist, creating and checking them on
    * first use. The objects of the scene are left as they were; when the start fails,
-   * even by an exception thrown in the middle of the first draw, so is the renderer:
-   * it draws into the canvas again, and clears as it did before.
+   * even by an exception thrown in the middle of the first draw, so is the renderer
+   * (see {@link ViewportEngine.drawMaquetteFrame}).
    *
    * @returns `true` when the preview can be drawn. `false` when it cannot run on this
    *   graphics card: the reason is then in `availability`, and the failure was logged.
@@ -586,14 +693,10 @@ export class ViewportEngine {
     }
 
     const shown = this.rendering;
-    const { renderer } = this;
-    const clearColor = renderer.getClearColor(new Color());
-    const clearAlpha = renderer.getClearAlpha();
-    const { autoClear } = renderer;
     try {
       const size = this.readBufferSize();
       this.pipeline = createMaquettePipeline({
-        renderer,
+        renderer: this.renderer,
         scene: this.renderScene,
         camera: this.camera,
         backdrop: this.stage.backdrop,
@@ -602,7 +705,7 @@ export class ViewportEngine {
       });
       this.applyRendering('maquette');
       this.pipeline.checkFirstImage(() => {
-        this.drawFrame(false);
+        this.drawMaquetteFrame(false);
       });
       return true;
     } catch (error) {
@@ -610,15 +713,7 @@ export class ViewportEngine {
         'The maquette preview could not start; the viewport stays in the editing view.',
         error,
       );
-      // A draw that throws stops between two passes: the renderer is still aimed at an
-      // image of the preview, with the clearing of that pass. Left so, the editing view
-      // would be drawn as that image is, without tone mapping nor output encoding.
-      renderer.setRenderTarget(null);
-      renderer.setClearColor(clearColor, clearAlpha);
-      renderer.autoClear = autoClear;
-      this.pipeline?.dispose();
-      this.pipeline = null;
-      this.availability = { available: false, reason: 'initialization-failed' };
+      this.releaseMaquette('initialization-failed');
       return false;
     } finally {
       this.applyRendering(shown);
@@ -660,7 +755,8 @@ export class ViewportEngine {
 
   /**
    * Replaces the mesh of one chunk by a fresh meshing of the grid; a chunk that shows no
-   * face ends up with no mesh at all. The previous geometry is released.
+   * face ends up with no mesh at all. The previous geometry is released. The box of the
+   * voxels of each build step of the chunk is kept with it, for the shadow map.
    */
   private remeshChunk(coord: ChunkCoord): void {
     const key = `${String(coord.cx)},${String(coord.cy)},${String(coord.cz)}`;
@@ -668,6 +764,7 @@ export class ViewportEngine {
     const existing = this.chunkMeshes.get(key);
 
     if (data.faceCount === 0) {
+      this.chunkBounds.delete(key);
       if (existing !== undefined) {
         this.renderScene.remove(existing);
         existing.geometry.dispose();
@@ -675,6 +772,7 @@ export class ViewportEngine {
       }
       return;
     }
+    this.chunkBounds.set(key, boundsByStep(data.positions, data.steps));
 
     const geometry = new BufferGeometry();
     geometry.setAttribute('position', new BufferAttribute(data.positions, 3));
