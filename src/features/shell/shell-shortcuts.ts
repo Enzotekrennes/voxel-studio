@@ -2,8 +2,9 @@
  * Keyboard shortcuts owned by the editor shell (new scene, open, save, shortcut help)
  * and the list of every shortcut shown in the "Raccourcis" dialog.
  * Exposes `matchShellShortcut`, `attachShellShortcuts` and `SHORTCUT_GROUPS`. Tool,
- * undo and redo shortcuts are run by the editing feature, the "next step" shortcut by
- * the steps feature and the keys of the step strip by the timeline, not here.
+ * undo and redo shortcuts and the color picker (Alt + click) are run by the editing
+ * feature, the "next step" shortcut by the steps feature, the keys of the step strip by
+ * the timeline and the camera keys by the viewport, not here.
  */
 import { isTypingTarget } from '../editing';
 
@@ -80,7 +81,10 @@ export interface ShortcutGroup {
 
 /**
  * Every shortcut of the editor, as listed in the "Raccourcis" dialog. Features that add
- * shortcuts (steps, timeline, shape tools) add their lines here.
+ * shortcuts (steps, timeline, shape tools) add their lines here. A context in
+ * parentheses after the keys ("frise", "vue 3D") names the part of the interface that
+ * must have the keyboard focus. Within a group, `keys` is unique: the dialog identifies
+ * its lines by it.
  */
 export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
   {
@@ -107,9 +111,16 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
     title: 'Vue 3D',
     entries: [
       { keys: 'Clic gauche', action: "Utiliser l'outil actif (glisser pour enchaîner)" },
+      {
+        keys: 'Alt+clic gauche',
+        action: 'Pipette : reprendre la couleur du voxel pointé',
+      },
       { keys: 'Clic droit glissé', action: 'Tourner autour de la scène' },
       { keys: 'Clic milieu ou Maj+clic droit glissé', action: 'Déplacer la vue' },
       { keys: 'Molette', action: 'Zoomer' },
+      { keys: '← → ↑ ↓ (vue 3D)', action: 'Tourner autour de la scène' },
+      { keys: 'Maj+← → ↑ ↓ (vue 3D)', action: 'Déplacer la vue' },
+      { keys: '+, − (vue 3D)', action: 'Zoomer ou dézoomer' },
     ],
   },
   {

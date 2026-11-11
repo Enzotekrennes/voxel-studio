@@ -1,10 +1,11 @@
 /**
- * Unit tests of the shell shortcuts: which key presses they recognize and how the window
- * listener runs them.
+ * Unit tests of the shell shortcuts: which key presses they recognize, how the window
+ * listener runs them, and what the shortcut help lists for the 3D view.
  */
 import { describe, expect, test, vi } from 'vitest';
 
 import {
+  SHORTCUT_GROUPS,
   attachShellShortcuts,
   matchShellShortcut,
   type ShellKeyPress,
@@ -85,5 +86,30 @@ describe('attachShellShortcuts', () => {
     input.remove();
 
     expect(run).not.toHaveBeenCalled();
+  });
+});
+
+describe('SHORTCUT_GROUPS', () => {
+  test('lists the color picker and the keyboard camera with the 3D view', () => {
+    const view = SHORTCUT_GROUPS.find((group) => group.title === 'Vue 3D');
+
+    expect(view?.entries).toEqual(
+      expect.arrayContaining([
+        {
+          keys: 'Alt+clic gauche',
+          action: 'Pipette : reprendre la couleur du voxel pointé',
+        },
+        { keys: '← → ↑ ↓ (vue 3D)', action: 'Tourner autour de la scène' },
+        { keys: 'Maj+← → ↑ ↓ (vue 3D)', action: 'Déplacer la vue' },
+        { keys: '+, − (vue 3D)', action: 'Zoomer ou dézoomer' },
+      ]),
+    );
+  });
+
+  test('never repeats the same keys within a group: the dialog tells its lines apart by them', () => {
+    for (const group of SHORTCUT_GROUPS) {
+      const keys = group.entries.map((entry) => entry.keys);
+      expect(new Set(keys).size).toBe(keys.length);
+    }
   });
 });
