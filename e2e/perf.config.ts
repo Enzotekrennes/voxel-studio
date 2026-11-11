@@ -49,7 +49,12 @@ export default defineConfig({
   timeout: 300_000,
   reporter: 'list',
   outputDir: '../test-results/perf',
-  use: { baseURL: `http://localhost:${String(PERF_PORT)}` },
+  use: {
+    baseURL: `http://localhost:${String(PERF_PORT)}`,
+    // The production build registers a service worker that downloads the whole build
+    // into its cache once the page is loaded, in the middle of the first measurements.
+    serviceWorkers: 'block',
+  },
   projects: [
     { name: 'gpu', use: { ...DESKTOP, launchOptions: { args: GPU_FLAGS } } },
     {
