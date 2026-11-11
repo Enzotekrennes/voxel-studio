@@ -11,6 +11,11 @@ coverage/
 perf-results/
 tests/evidence/
 
+# Documentation site (documentation/): generated types and generated TypeScript
+# reference; its build output and dependencies are covered by dist/ and node_modules/.
+documentation/.astro/
+documentation/src/content/docs/en/reference/api/
+
 # Local environment
 .env
 .env.*

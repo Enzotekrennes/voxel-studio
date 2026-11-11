@@ -1,0 +1,80 @@
+---
+title: Known limits
+description: What Voxel Studio does not do, what has not been verified, and where large scenes reach their limits.
+---
+
+This page lists what is known not to work, not to be covered, or not to have been
+verified.
+
+## Browser and hardware
+
+- The editor is verified in Chromium only, with a graphics card. Firefox, Safari,
+  integrated graphics, machines with 8 GB of memory and screens above 60 Hz are not
+  verified.
+- Without hardware acceleration, the editor is too slow from 50,000 voxels.
+- It needs a screen at least 1024 px wide, a mouse and a keyboard. There is no layout for
+  phones or tablets.
+
+## Editing
+
+- A scene is only edited on its last build step. Earlier steps cannot be edited.
+- Build steps are given by hand; there is no automatic assignment (by height or color).
+- The name and the size of a scene cannot be changed after it is created.
+- Remplissage is not mirrored by the symmetry.
+- There is no axis gizmo in the 3D view.
+- The timeline is slow with hundreds of steps.
+- Messages can cover the tool hint in a window 1280 px wide.
+- The confirmation asked before a file replaces an unsaved scene is the native box of the
+  browser.
+
+## Large scenes
+
+The editor is tuned to stay fluid up to about 200,000 voxels. Beyond that:
+
+- a click made while the automatic save is writing can take up to 50 ms to show;
+- the safety copy made when the tab is closed no longer fits above about 650,000 voxels;
+- a scene above 2.4 million visible faces is refused: see
+  [Scenes too heavy to display](/en/guides/saving-and-offline/#scenes-too-heavy-to-display);
+- the `.glb` export of a scene at that limit (400,000 isolated voxels) weighs 403 MB and
+  needs about 3.2 GB of memory.
+
+## Saving
+
+- With the editor open in two tabs, the last tab that saves overwrites the other, without
+  warning.
+- A saved scene that cannot be read, or that has an unknown version, is replaced by an
+  empty scene at the first change.
+
+## Files
+
+- `.vox` files are tested with generated files, not with files made by MagicaVoxel.
+- Only the first model of a `.vox` file is read, and the `.vox` export does not keep the
+  build steps.
+
+## Maquette preview
+
+- The sharpness of the shadow changes in steps while the model is being built.
+- A pattern can appear on a large model seen from very close.
+
+## Blender script
+
+- The first frame of the animation is empty.
+- There is no option to save the `.blend` file.
+- The menus of the add-on in the graphical interface and renders with Cycles have not
+  been verified by hand.
+- Only Blender 5.1 is verified.
+
+## Publication
+
+- The GitHub Pages workflow has never been run.
+- A session that is open learns about a new version only when the page is reloaded.
+- Every site of one GitHub account shares the storage and the offline cache of the
+  editor: see
+  [One origin for every site of an account](/en/deployment/#one-origin-for-every-site-of-an-account).
+
+## Technical
+
+- The main bundle weighs about 1 MB.
+- The browser sources see the Node.js types (`tsconfig.json`).
+- `pnpm audit` reports 3 advisories, all in development dependencies that are absent from
+  the published site.

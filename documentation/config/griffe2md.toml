@@ -1,0 +1,15 @@
+# Settings of griffe2md, which writes the reference page of the Blender import script
+# (see scripts/generate-python-reference.mjs). The tool reads this file from the folder
+# it is run in, documentation/.
+
+# Where the module voxel_studio_import is found. It is read as text, never imported:
+# it depends on bpy, which only exists inside Blender.
+search_paths = ["../blender"]
+
+# The docstrings follow the Google style (see blender/pyproject.toml).
+docstring_style = "google"
+
+[docstring_options]
+# A "Returns:" section describes one value over several lines, not one value per line.
+returns_multiple_items = false
+returns_named_value = false

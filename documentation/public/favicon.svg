@@ -1,0 +1,20 @@
+<!--
+  Browser tab icon of Voxel Studio: the voxel cube of the application icon
+  (icons/app-icon.svg), drawn larger on a rounded anthracite tile so that it stays
+  readable at 16 px on light and dark tab bars. Same colors, copied from
+  src/styles/tokens.css: tile and seams in color-surface, faces in color-accent-hover
+  (top), color-accent (left) and color-accent-active (right).
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="12" fill="#1b1b1f" />
+  <path fill="#f6bc66" d="M32 6 54.5 19 32 32 9.5 19z" />
+  <path fill="#f2a945" d="M9.5 19 32 32v26L9.5 45z" />
+  <path fill="#db9433" d="M54.5 19 32 32v26l22.5-13z" />
+  <path
+    fill="none"
+    stroke="#1b1b1f"
+    stroke-width="2"
+    stroke-linecap="square"
+    d="M32 32 9.5 19M32 32l22.5-13M32 32v26M43.25 12.5l-22.5 13M20.75 12.5l22.5 13M20.75 25.5v26M9.5 32 32 45M43.25 25.5v26M54.5 32 32 45"
+  />
+</svg>

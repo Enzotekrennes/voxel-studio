@@ -5,6 +5,9 @@ test-results
 docs
 brief.md
 
+# The documentation site is a project of its own, with generated pages.
+documentation
+
 # Hidden folders, at any depth, belong to local tools (temporary working copies, editor
 # caches) and are not checked. The .github folder is part of the repository: it stays
 # checked.
