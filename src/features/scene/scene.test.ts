@@ -1,12 +1,19 @@
 /**
- * Unit tests of the scene state: initial values, the step written with a voxel and the
- * bounds of the step counters.
+ * Unit tests of the scene state: initial values, the scene name, the step written with a
+ * voxel and the bounds of the step counters.
  */
 import { expect, test } from 'vitest';
 
 import { CommandHistory, createCommand } from './commands';
 import { MAX_STEP } from './grid';
-import { assertValidStepCounters, createScene, setSceneSteps } from './scene';
+import {
+  DEFAULT_SCENE_NAME,
+  MAX_SCENE_NAME_LENGTH,
+  assertValidStepCounters,
+  createScene,
+  normalizeSceneName,
+  setSceneSteps,
+} from './scene';
 import { sceneErrorCode } from './test-support';
 
 test('a new scene is empty, on step 1 of 1, with the default palette', () => {
@@ -17,6 +24,15 @@ test('a new scene is empty, on step 1 of 1, with the default palette', () => {
   expect(scene.currentStep).toBe(1);
   expect(scene.stepCount).toBe(1);
   expect(scene.palette.getColor(1)).toEqual({ r: 255, g: 255, b: 255, a: 255 });
+});
+
+test('a scene takes the default name, or the given name once cleaned', () => {
+  const size = { x: 8, y: 8, z: 8 };
+
+  expect(createScene(size).name).toBe(DEFAULT_SCENE_NAME);
+  expect(createScene(size, '  Maison  ').name).toBe('Maison');
+  expect(createScene(size, '   ').name).toBe(DEFAULT_SCENE_NAME);
+  expect(normalizeSceneName('a'.repeat(200))).toHaveLength(MAX_SCENE_NAME_LENGTH);
 });
 
 test.each([0, 300])('a scene of size %d is refused', (length) => {

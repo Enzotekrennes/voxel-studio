@@ -1,11 +1,12 @@
 /**
- * Top bar of the editor: product name, scene and file actions, undo and redo, PNG
- * capture and shortcut help. Exposes `TopBar`. Undo and redo act on the editing store
+ * Top bar of the editor: product name, name of the scene with its save status, scene and
+ * file actions, undo and redo, PNG capture and shortcut help. Exposes `TopBar`. Undo and redo act on the editing store
  * and are disabled while editing is locked (step replay);
  * file actions come from the `FileActions` extension point and are disabled when absent.
  */
 import { Button, MenuButton, type MenuItem } from '../../components/ui';
 import { editingStore, useEditingStore } from '../editing';
+import { useUnsavedChanges } from '../storage';
 
 import {
   FILE_ACTION_DESCRIPTIONS,
@@ -31,6 +32,48 @@ export interface TopBarProps {
 
 /** Action ids of the Exporter menu, in display order. */
 const EXPORT_ACTIONS: readonly FileActionId[] = ['exportGlb', 'exportVox'];
+
+/**
+ * Shows the name of the scene being edited and whether it has changes not saved in a
+ * project file: a colored dot with its text, never the color alone (design.md). From
+ * 1280 to 1439px of window width, where the buttons show their labels and the bar is
+ * full, "Modifications non enregistrées" is displayed as "Non enregistré".
+ *
+ * @returns The block, or nothing while no scene is open.
+ */
+function SceneStatus() {
+  const name = useEditingStore((state) => state.session?.scene.name);
+  const unsavedChanges = useUnsavedChanges();
+  if (name === undefined) return null;
+  return (
+    <div className="topbar__scene">
+      <span className="topbar__scene-name" title={name}>
+        {name}
+      </span>
+      <span
+        className={unsavedChanges ? 'save-status save-status--unsaved' : 'save-status'}
+        title={
+          unsavedChanges
+            ? 'Des modifications ne sont pas enregistrées dans un fichier (Ctrl+S). La scène reste sauvegardée automatiquement dans ce navigateur.'
+            : "Aucune modification depuis la création, l'ouverture ou le dernier enregistrement dans un fichier."
+        }
+      >
+        <span className="save-status__dot" aria-hidden="true" />
+        {unsavedChanges ? (
+          <>
+            <span className="save-status__full">Modifications non enregistrées</span>
+            {/* Shown instead of the full text where the labelled buttons leave no room. */}
+            <span className="save-status__short" aria-hidden="true">
+              Non enregistré
+            </span>
+          </>
+        ) : (
+          'Enregistré'
+        )}
+      </span>
+    </div>
+  );
+}
 
 /**
  * Renders the 48px top bar. Below 1280px of window width the labelled buttons collapse
@@ -80,6 +123,7 @@ export function TopBar({
   return (
     <header className="topbar">
       <h1 className="topbar__brand">Voxel Studio</h1>
+      <SceneStatus />
 
       <div className="topbar__group" role="group" aria-label="Fichier">
         <Button

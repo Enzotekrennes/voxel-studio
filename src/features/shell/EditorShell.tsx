@@ -4,8 +4,9 @@
  * to the step replay, runs the keyboard shortcuts (including N, next step), tells why an
  * edit was refused, and hosts the dialogs and messages. Exposes `EditorShell`.
  * Below 1024px of width, or without WebGL 2, a full-screen message replaces the editor.
- * File formats and storage are not handled here: they plug in through props; the
- * timeline itself is given through the `timeline` prop.
+ * File formats are not handled here: file actions plug in through props; the timeline
+ * itself is given through the `timeline` prop. The shell only tells the storage feature
+ * about palette edits and reads from it whether the scene has unsaved changes.
  */
 import {
   useCallback,
@@ -25,6 +26,7 @@ import {
 } from '../editing';
 import { createScene } from '../scene';
 import { attachStepsController, attachStepsShortcuts } from '../steps';
+import { notifyPaletteEdited, useUnsavedChanges } from '../storage';
 import { Viewport, isWebGL2Available, type ViewportEngine } from '../viewport';
 
 import {
@@ -108,6 +110,7 @@ function Editor({
   const session = useEditingStore((state) => state.session);
   const activeTool = useEditingStore((state) => state.activeTool);
   const editLock = useEditingStore((state) => state.editLock);
+  const unsavedChanges = useUnsavedChanges();
   const [dialog, setDialog] = useState<OpenDialog>(null);
   const [pendingAction, setPendingAction] = useState<FileActionId | null>(null);
   const viewportRef = useRef<HTMLElement>(null);
@@ -151,7 +154,8 @@ function Editor({
     };
   }, []);
 
-  const redrawPalette = useCallback(() => {
+  const onPaletteEdited = useCallback(() => {
+    notifyPaletteEdited();
     // The color picker fires many changes per second: redraw at most once per frame.
     if (rebuildFrame.current !== null) return;
     rebuildFrame.current = requestAnimationFrame(() => {
@@ -262,7 +266,7 @@ function Editor({
 
       <div className="editor__palette">
         {session === null ? null : (
-          <PalettePanel palette={session.scene.palette} onColorEdited={redrawPalette} />
+          <PalettePanel palette={session.scene.palette} onColorEdited={onPaletteEdited} />
         )}
       </div>
 
@@ -272,6 +276,14 @@ function Editor({
 
       <NewSceneDialog
         open={dialog === 'newScene'}
+        unsavedChanges={unsavedChanges}
+        onSaveFirst={
+          fileActions.save === undefined
+            ? undefined
+            : () => {
+                runFileAction('save');
+              }
+        }
         onClose={() => {
           setDialog(null);
         }}

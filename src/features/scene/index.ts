@@ -21,7 +21,15 @@ export {
   type Voxel,
 } from './grid';
 export { PALETTE_COLOR_COUNT, Palette, type RgbaColor } from './palette';
-export { assertValidStepCounters, createScene, setSceneSteps, type Scene } from './scene';
+export {
+  DEFAULT_SCENE_NAME,
+  MAX_SCENE_NAME_LENGTH,
+  assertValidStepCounters,
+  createScene,
+  normalizeSceneName,
+  setSceneSteps,
+  type Scene,
+} from './scene';
 export {
   CommandHistory,
   MAX_HISTORY_DEPTH,

@@ -1,13 +1,21 @@
 /**
- * "Nouvelle scène" dialog: grid size per axis (1 to 256, 32 by default) with 32³, 64³
- * and 128³ presets; creates an empty scene with the default palette and opens it in the
- * editing store. Exposes `NewSceneDialog`. Nothing is created while a size is invalid.
+ * "Nouvelle scène" dialog: scene name, grid size per axis (1 to 256, 32 by default)
+ * with 32³, 64³ and 128³ presets; creates an empty scene with the default palette and
+ * opens it in the editing store. Exposes `NewSceneDialog`. Nothing is created while a
+ * size is invalid. When the scene being edited has changes not saved in a file, a
+ * warning says so and offers to save first; "Créer la scène" then confirms the loss.
  */
 import { useId, useState, type SyntheticEvent } from 'react';
 
-import { Button, Dialog, NumberField, toast } from '../../components/ui';
+import { Button, Dialog, Icon, NumberField, TextField, toast } from '../../components/ui';
 import { editingStore } from '../editing';
-import { MAX_SCENE_SIZE, MIN_SCENE_SIZE, createScene } from '../scene';
+import {
+  DEFAULT_SCENE_NAME,
+  MAX_SCENE_NAME_LENGTH,
+  MAX_SCENE_SIZE,
+  MIN_SCENE_SIZE,
+  createScene,
+} from '../scene';
 
 import { DEFAULT_SCENE_SIZE, checkAxisSize } from './scene-size';
 
@@ -17,6 +25,16 @@ export interface NewSceneDialogProps {
   readonly open: boolean;
   /** Closes the dialog (Annuler, Escape, or after the scene was created). */
   readonly onClose: () => void;
+  /**
+   * Whether the scene being edited has changes not saved in a file; shows the warning
+   * that creating a scene replaces it.
+   */
+  readonly unsavedChanges?: boolean;
+  /**
+   * Saves the scene being edited in a file, from the "Enregistrer d'abord" button of
+   * the warning. The button is absent without this handler.
+   */
+  readonly onSaveFirst?: () => void;
 }
 
 type Axis = 'x' | 'y' | 'z';
@@ -44,7 +62,12 @@ function cubeInputs(side: number): Readonly<Record<Axis, AxisInput>> {
 }
 
 /** Form of the dialog; mounted only while the dialog is open, so it starts fresh. */
-function NewSceneForm({ onClose }: { readonly onClose: () => void }) {
+function NewSceneForm({
+  onClose,
+  unsavedChanges = false,
+  onSaveFirst,
+}: Omit<NewSceneDialogProps, 'open'>) {
+  const [name, setName] = useState(DEFAULT_SCENE_NAME);
   const [inputs, setInputs] = useState(() => cubeInputs(DEFAULT_SCENE_SIZE));
   const helpId = useId();
   const checks = {
@@ -59,7 +82,7 @@ function NewSceneForm({ onClose }: { readonly onClose: () => void }) {
     if (!checks.x.ok || !checks.y.ok || !checks.z.ok) return;
     const size = { x: checks.x.value, y: checks.y.value, z: checks.z.value };
     try {
-      editingStore.getState().openScene(createScene(size));
+      editingStore.getState().openScene(createScene(size, name));
     } catch (error) {
       // The fields were checked against the same limits; reaching this is a bug.
       console.error('Creating the new scene failed.', size, error);
@@ -77,6 +100,29 @@ function NewSceneForm({ onClose }: { readonly onClose: () => void }) {
   return (
     // noValidate: errors are worded and shown by the fields, not by browser bubbles.
     <form className="new-scene" noValidate onSubmit={onSubmit}>
+      {unsavedChanges ? (
+        <div className="new-scene__warning" role="alert">
+          <Icon name="warning" />
+          <p className="new-scene__warning-text">
+            La scène actuelle n&apos;est pas enregistrée dans un fichier. Créer une
+            nouvelle scène la remplacera.
+          </p>
+          {onSaveFirst === undefined ? null : (
+            <Button
+              label="Enregistrer d'abord"
+              variant="secondary"
+              onClick={onSaveFirst}
+            />
+          )}
+        </div>
+      ) : null}
+      <TextField
+        label="Nom"
+        value={name}
+        maxLength={MAX_SCENE_NAME_LENGTH}
+        help="Sert aussi de nom au fichier enregistré. Vide : « Scène sans titre »."
+        onChange={setName}
+      />
       <fieldset className="new-scene__size" aria-describedby={helpId}>
         <legend className="new-scene__legend">Taille de la grille, en voxels</legend>
         <div className="new-scene__axes">
@@ -136,10 +182,10 @@ function NewSceneForm({ onClose }: { readonly onClose: () => void }) {
  * @remarks Writes the editing store (`openScene`) and shows an info message on success,
  *   an error message if the scene model refuses the size.
  */
-export function NewSceneDialog({ open, onClose }: NewSceneDialogProps) {
+export function NewSceneDialog({ open, ...form }: NewSceneDialogProps) {
   return (
-    <Dialog open={open} title="Nouvelle scène" onClose={onClose}>
-      <NewSceneForm onClose={onClose} />
+    <Dialog open={open} title="Nouvelle scène" onClose={form.onClose}>
+      <NewSceneForm {...form} />
     </Dialog>
   );
 }

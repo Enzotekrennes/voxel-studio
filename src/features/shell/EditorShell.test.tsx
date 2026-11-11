@@ -1,8 +1,8 @@
 /**
  * Component tests of the editor shell, with the 3D view replaced by a stub (the test DOM
  * has no WebGL): first scene, tools, palette, "Nouvelle scène" dialog, undo/redo
- * buttons, shortcut help, file-action extension point, narrow-window message, and the
- * step timeline with the editing lock it drives.
+ * buttons, scene name and save status, shortcut help, file-action extension point,
+ * narrow-window message, and the step timeline with the editing lock it drives.
  */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -11,6 +11,7 @@ import { clearToasts } from '../../components/ui';
 import { editingStore } from '../editing';
 import { createCommand, type Scene } from '../scene';
 import { stepsStore } from '../steps';
+import { markSavedToFile } from '../storage';
 import type { ViewportEngine, ViewportProps } from '../viewport';
 
 import { EditorShell } from './EditorShell';
@@ -298,6 +299,52 @@ describe('Nouvelle scène dialog', () => {
     );
   });
 
+  test('names the scene from the Nom field, "Scène sans titre" by default', () => {
+    render(<EditorShell />);
+    expect(openScene().name).toBe('Scène sans titre');
+
+    openDialog();
+    const name = screen.getByLabelText('Nom');
+    expect(name).toHaveValue('Scène sans titre');
+    fireEvent.change(name, { target: { value: '  Phare breton ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Créer la scène' }));
+
+    expect(openScene().name).toBe('Phare breton');
+    expect(screen.getByRole('banner')).toHaveTextContent('Phare breton');
+  });
+
+  test('warns that the current scene is not saved and offers to save it first', async () => {
+    const save = vi.fn();
+    render(<EditorShell fileActions={{ save }} />);
+    const { dialog } = openDialog();
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Annuler' }));
+
+    layVoxel(0, 0);
+    openDialog();
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(
+      "La scène actuelle n'est pas enregistrée dans un fichier. Créer une nouvelle scène la remplacera.",
+    );
+    expect(save).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: "Enregistrer d'abord" }));
+
+    expect(dialog).toHaveAttribute('open');
+    await waitFor(() => {
+      expect(save).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  test('offers no save button in the warning while saving is not available', () => {
+    render(<EditorShell />);
+    layVoxel(0, 0);
+    const { dialog } = openDialog();
+
+    expect(within(dialog).getByRole('alert')).toBeVisible();
+    expect(
+      within(dialog).queryByRole('button', { name: "Enregistrer d'abord" }),
+    ).toBeNull();
+  });
+
   test('fills the three axes from a preset', () => {
     render(<EditorShell />);
     const { x, y, z } = openDialog();
@@ -349,6 +396,31 @@ describe('top bar', () => {
     expect(redo).not.toHaveAttribute('aria-disabled');
     fireEvent.click(redo);
     expect(openScene().grid.getVoxel(1, 0, 1).color).toBe(5);
+  });
+
+  test('shows the scene name and whether it has changes not saved in a file', () => {
+    render(<EditorShell />);
+    const banner = screen.getByRole('banner');
+    expect(banner).toHaveTextContent('Scène sans titre');
+    expect(within(banner).getByText('Enregistré')).toBeVisible();
+
+    layVoxel(0, 0);
+    expect(within(banner).getByText('Modifications non enregistrées')).toBeVisible();
+    expect(within(banner).queryByText('Enregistré')).toBeNull();
+
+    act(() => {
+      markSavedToFile();
+    });
+    expect(within(banner).getByText('Enregistré')).toBeVisible();
+  });
+
+  test('counts an edited palette color as an unsaved change', () => {
+    render(<EditorShell />);
+    fireEvent.change(screen.getByLabelText(/Modifier/), { target: { value: '#102030' } });
+
+    expect(
+      within(screen.getByRole('banner')).getByText('Modifications non enregistrées'),
+    ).toBeVisible();
   });
 
   test('shows the file actions disabled until a handler is plugged in', () => {

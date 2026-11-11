@@ -1,6 +1,7 @@
 /**
- * Scene state: the voxel grid, its palette and the build-step counters.
- * Exposes the `Scene` type, `createScene`, and the validation of the step counters
+ * Scene state: the name of the scene, its voxel grid, its palette and the build-step
+ * counters. Exposes the `Scene` type, `createScene`, the rules of the scene name
+ * (`normalizeSceneName`) and the validation of the step counters
  * (`assertValidStepCounters`, `setSceneSteps`). Step rules (next step, replay, editing
  * lock) are not handled here: see the steps feature.
  */
@@ -8,8 +9,34 @@ import { SceneError } from './errors';
 import { FIRST_STEP, MAX_STEP, VoxelGrid, type Vec3 } from './grid';
 import { Palette } from './palette';
 
+/**
+ * Name of a scene created without one. Shown to the user and used for file names, hence
+ * in French like the rest of the interface.
+ */
+export const DEFAULT_SCENE_NAME = 'Scène sans titre';
+
+/**
+ * Longest scene name, in characters. The name becomes a file name: 80 characters stay
+ * well under the 255-byte limit of common file systems, extension and accents included.
+ */
+export const MAX_SCENE_NAME_LENGTH = 80;
+
+/**
+ * Makes a typed name storable as a scene name: surrounding spaces removed, cut to
+ * {@link MAX_SCENE_NAME_LENGTH} characters.
+ *
+ * @param name - Text typed by the user or read from a file.
+ * @returns The cleaned name, or {@link DEFAULT_SCENE_NAME} when nothing is left.
+ */
+export function normalizeSceneName(name: string): string {
+  const trimmed = name.trim().slice(0, MAX_SCENE_NAME_LENGTH).trim();
+  return trimmed === '' ? DEFAULT_SCENE_NAME : trimmed;
+}
+
 /** Everything that describes the model being built. */
 export interface Scene {
+  /** Name shown in the top bar and used for the saved file; 1 to 80 characters. */
+  name: string;
   /** Voxels of the scene; `grid.size` is the scene size. */
   readonly grid: VoxelGrid;
   /** Colors the voxels refer to by index. */
@@ -24,11 +51,14 @@ export interface Scene {
  * Creates an empty scene with the default palette, positioned on its first and only step.
  *
  * @param size - Scene size in voxels; each axis is an integer from 1 to 256.
+ * @param name - Name of the scene, normalized with {@link normalizeSceneName};
+ *   "Scène sans titre" by default.
  * @returns The new scene.
  * @throws SceneError `INVALID_SIZE` when an axis is out of range or not an integer.
  */
-export function createScene(size: Vec3): Scene {
+export function createScene(size: Vec3, name: string = DEFAULT_SCENE_NAME): Scene {
   return {
+    name: normalizeSceneName(name),
     grid: new VoxelGrid(size),
     palette: new Palette(),
     currentStep: FIRST_STEP,
