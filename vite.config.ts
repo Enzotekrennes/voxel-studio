@@ -1,10 +1,12 @@
 /**
  * Build and unit-test configuration. Vite bundles the static single-page app for the
  * base path given by the `BASE_PATH` environment variable ("/" by default), with the
- * third-party code in files of its own. The PWA plugin adds the web manifest and, in
- * production builds only, the service worker that caches every file of the build so that
- * the app reloads without network; the development server has no service worker. Vitest
- * runs the unit and component tests in a simulated browser (jsdom).
+ * third-party code in files of its own. Production builds carry a Content Security Policy
+ * in their entry page (`src/lib/content-security-policy.ts`). The PWA plugin adds the web
+ * manifest and, in production builds only, the service worker that caches every file of
+ * the build so that the app reloads without network; the development server has neither
+ * policy nor service worker. Vitest runs the unit and component tests in a simulated
+ * browser (jsdom).
  * End-to-end tests are not configured here; see `playwright.config.ts`.
  */
 import { readFileSync } from 'node:fs';
@@ -23,6 +25,7 @@ import {
   SERVICE_WORKER_FILE,
   resolveBasePath,
 } from './src/features/offline/base-path.ts';
+import { contentSecurityPolicyPlugin } from './src/lib/content-security-policy.ts';
 
 /** Design tokens: the single source of the colors, including those of the web manifest. */
 const TOKENS_FILE = path.join(import.meta.dirname, 'src/styles/tokens.css');
@@ -66,6 +69,9 @@ export default defineConfig(({ mode }) => {
     base,
     plugins: [
       react(),
+      // Production builds only; the policy and the reason for each directive are in the
+      // file of the plugin.
+      contentSecurityPolicyPlugin(),
       VitePWA({
         filename: SERVICE_WORKER_FILE,
         // The application registers the service worker itself (`src/features/offline`):

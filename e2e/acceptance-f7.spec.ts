@@ -17,7 +17,7 @@ import {
   projectFile,
   saveAndRead,
 } from './acceptance-support';
-import { clickAndLeave, openEditor, viewportPoints } from './support';
+import { addPageStyles, clickAndLeave, openEditor, viewportPoints } from './support';
 
 /** Folder of the screenshots kept as proof. */
 const EVIDENCE = 'tests/evidence/f7';
@@ -114,9 +114,7 @@ async function importVox(page: Page, name: string, content: Buffer): Promise<voi
  * @param page - Page of the test.
  */
 async function showMessages(page: Page): Promise<void> {
-  await page.addStyleTag({
-    content: '.toast-region { visibility: visible !important; }',
-  });
+  await addPageStyles(page, '.toast-region { visibility: visible !important; }');
 }
 
 test('F7.4a a size above 256 in the new scene dialog is refused with a message', async ({

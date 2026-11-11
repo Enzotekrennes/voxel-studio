@@ -1,6 +1,6 @@
 /**
  * Helpers shared by the end-to-end tests: decoding canvas screenshots, pointing at the
- * 3D view, and opening the editor in a state where canvas screenshots can be compared.
+ * 3D view, adding style rules to the page, and opening the editor in a state where canvas screenshots can be compared.
  * Not a test file.
  */
 import { expect, type Locator, type Page } from '@playwright/test';
@@ -15,9 +15,10 @@ import { expect, type Locator, type Page } from '@playwright/test';
 export async function countDistinctColors(page: Page, target: Locator): Promise<number> {
   const screenshot = await target.screenshot();
   return page.evaluate(async (base64) => {
-    const image = new Image();
-    image.src = `data:image/png;base64,${base64}`;
-    await image.decode();
+    // Decoded from the bytes rather than through an image address: the Content Security
+    // Policy of the application allows no `data:` image.
+    const png = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
+    const image = await createImageBitmap(new Blob([png], { type: 'image/png' }));
     const canvas = document.createElement('canvas');
     canvas.width = image.width;
     canvas.height = image.height;
@@ -66,6 +67,38 @@ export async function viewportPoints(
 }
 
 /**
+ * Adds style rules to the page, on top of its own, until the page is left or reloaded.
+ *
+ * The rules go into a stylesheet built by script and adopted by the document, not into a
+ * `<style>` element: the Content Security Policy of the application refuses inline
+ * styles, including those a test would inject.
+ *
+ * @param page - Page of the test, with a document loaded.
+ * @param css - The rules. To override the application, mark the declarations
+ *   `!important`; among rules added this way, the last added wins.
+ * @returns A function that removes these rules from the page.
+ */
+export async function addPageStyles(
+  page: Page,
+  css: string,
+): Promise<() => Promise<void>> {
+  const sheet = await page.evaluateHandle((rules) => {
+    const added = new CSSStyleSheet();
+    added.replaceSync(rules);
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, added];
+    return added;
+  }, css);
+  return async () => {
+    await sheet.evaluate((added) => {
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter(
+        (adopted) => adopted !== added,
+      );
+    });
+    await sheet.dispose();
+  };
+}
+
+/**
  * Opens the editor and waits until the 3D view is drawn. Hides what is drawn over the
  * canvas and changes with the interface rather than with the scene (tool hint, messages,
  * focus ring), so that two canvas screenshots differ only when the scene does.
@@ -75,10 +108,10 @@ export async function viewportPoints(
  */
 export async function openEditor(page: Page): Promise<Locator> {
   await page.goto('/');
-  await page.addStyleTag({
-    content:
-      '.viewport-hint, .toast-region { visibility: hidden !important; } canvas { outline: none !important; } .viewport::after { display: none !important; }',
-  });
+  await addPageStyles(
+    page,
+    '.viewport-hint, .toast-region { visibility: hidden !important; } canvas { outline: none !important; } .viewport::after { display: none !important; }',
+  );
   const canvas = page.locator('canvas');
   await expect.poll(() => countDistinctColors(page, canvas)).toBeGreaterThan(200);
   return canvas;

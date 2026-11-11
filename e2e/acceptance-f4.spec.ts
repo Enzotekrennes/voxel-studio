@@ -310,9 +310,10 @@ async function countDominant(
   const picture = await canvas.screenshot();
   return page.evaluate(
     async ({ base64, wanted }) => {
-      const image = new Image();
-      image.src = `data:image/png;base64,${base64}`;
-      await image.decode();
+      // Decoded from the bytes rather than through an image address: the Content Security
+      // Policy of the application allows no `data:` image.
+      const png = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
+      const image = await createImageBitmap(new Blob([png], { type: 'image/png' }));
       const surface = document.createElement('canvas');
       surface.width = image.width;
       surface.height = image.height;

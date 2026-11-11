@@ -9,7 +9,7 @@
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
-import { countDistinctColors, expectCanvas } from './support';
+import { addPageStyles, countDistinctColors, expectCanvas } from './support';
 
 /**
  * Time allowed to the test, in milliseconds: the default configuration runs Chromium
@@ -100,10 +100,10 @@ test('while the 3D view could not start, the switch of the preview is off and di
   await expect(toggle).not.toHaveAttribute('aria-disabled');
   await expect(toggle).toHaveAttribute('aria-checked', 'false');
 
-  await page.addStyleTag({
-    content:
-      '.viewport-hint, .toast-region { visibility: hidden !important; } canvas { outline: none !important; } .viewport::after { display: none !important; }',
-  });
+  await addPageStyles(
+    page,
+    '.viewport-hint, .toast-region { visibility: hidden !important; } canvas { outline: none !important; } .viewport::after { display: none !important; }',
+  );
   const box = await canvas.boundingBox();
   if (box === null) throw new Error('The viewport canvas is not displayed.');
   await page.mouse.move(box.x + 24, box.y + 24);

@@ -3,7 +3,9 @@
  * other test files run with service workers blocked): the application is cached on first
  * load and reopens without network on the last scene, whatever the query string of the
  * address, every file of the build is fetched from under the base path, a new version waits until the user accepts it, and the editor
- * still works when the browser offers no storage.
+ * still works when the browser offers no storage. The first load, the offline reload and
+ * the loading of every file are also watched for refusals of the Content Security Policy
+ * of the page, which the other test files cannot see with a service worker.
  *
  * This file runs in two Playwright projects (see `playwright.config.ts`): against the
  * build served at the root of its server, and against the build made for and served
@@ -28,6 +30,7 @@ import {
   sortedVoxels,
   type FileVoxel,
 } from './acceptance-support';
+import { watchPolicyViolations } from './content-security-policy-support';
 import { clickAndLeave, countDistinctColors, viewportPoints } from './support';
 
 /** Message shown once the build is cached for the first time. */
@@ -260,6 +263,7 @@ test('the application is cached on first load and reopens offline with the last 
   page,
   context,
 }) => {
+  const violations = await watchPolicyViolations(page);
   await page.goto('./');
   // Checked first: the message leaves by itself after a few seconds.
   await expect(message(page, 'status', OFFLINE_READY)).toHaveCount(1, {
@@ -287,6 +291,8 @@ test('the application is cached on first load and reopens offline with the last 
   // Everything came from the cache, and nothing was missing from it.
   expect(failed).toEqual([]);
   expect(fromNetwork).toEqual([]);
+  // The cached page carries the Content Security Policy like the one from the network.
+  await expect(page.locator('meta[http-equiv="Content-Security-Policy"]')).toHaveCount(1);
 
   // The editor is usable offline, and the change is kept for the next offline visit.
   await layVoxel(page, restoredCanvas);
@@ -297,6 +303,9 @@ test('the application is cached on first load and reopens offline with the last 
   await expectFooter(page, 'Étape 2 / 2 · 3 voxels');
   // Said once: the message does not come back on later visits.
   await expect(message(page, 'status', OFFLINE_READY)).toHaveCount(0);
+  // Registering the service worker, loading from its cache and editing offline: the
+  // policy refused nothing.
+  expect(violations).toEqual({ events: [], consoleLines: [] });
 });
 
 test('an address with a query string, as in a shared link, reopens offline with the last scene', async ({
@@ -352,6 +361,7 @@ test('every file of the build is fetched from under the base path, without failu
     }
   });
   page.on('pageerror', (error) => pageErrors.push(error));
+  const violations = await watchPolicyViolations(page);
 
   const canvas = await openApplication(page);
   await cacheReady(page);
@@ -390,6 +400,8 @@ test('every file of the build is fetched from under the base path, without failu
     async () => (await navigator.serviceWorker.ready).scope,
   );
   expect(scope).toBe(application);
+  // None of these files was refused by the Content Security Policy of the page.
+  expect(violations).toEqual({ events: [], consoleLines: [] });
 });
 
 test('the web manifest and the icons describe the application under the base path', async ({

@@ -90,9 +90,10 @@ async function compareImages(
   return page.evaluate(
     async ({ images, tolerated, excluded }) => {
       const decode = async (base64: string): Promise<ImageData> => {
-        const image = new Image();
-        image.src = `data:image/png;base64,${base64}`;
-        await image.decode();
+        // Decoded from the bytes rather than through an image address: the Content Security
+        // Policy of the application allows no `data:` image.
+        const png = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
+        const image = await createImageBitmap(new Blob([png], { type: 'image/png' }));
         const canvas = document.createElement('canvas');
         canvas.width = image.width;
         canvas.height = image.height;
@@ -182,9 +183,10 @@ async function centerContrast(page: Page, png: Buffer): Promise<number> {
      * in each direction, small enough to stay inside the footprint of the grid.
      */
     const reach = 12;
-    const image = new Image();
-    image.src = `data:image/png;base64,${base64}`;
-    await image.decode();
+    // Decoded from the bytes rather than through an image address: the Content Security
+    // Policy of the application allows no `data:` image.
+    const png = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
+    const image = await createImageBitmap(new Blob([png], { type: 'image/png' }));
     const canvas = document.createElement('canvas');
     canvas.width = image.width;
     canvas.height = image.height;
@@ -836,9 +838,10 @@ test('the ×2 capture of the menu of sizes downloads the preview at twice the si
   expect({ width: single.width, height: single.height }).toEqual(size);
   const reduced = await page.evaluate(
     async ({ base64, width, height }) => {
-      const image = new Image();
-      image.src = `data:image/png;base64,${base64}`;
-      await image.decode();
+      // Decoded from the bytes rather than through an image address: the Content Security
+      // Policy of the application allows no `data:` image.
+      const png = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
+      const image = await createImageBitmap(new Blob([png], { type: 'image/png' }));
       const target = document.createElement('canvas');
       target.width = width;
       target.height = height;

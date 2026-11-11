@@ -33,7 +33,13 @@ import {
   type ProjectFileOptions,
   type Rgba,
 } from './acceptance-support';
-import { clickAndLeave, openEditor, viewportPoints, type PagePoint } from './support';
+import {
+  addPageStyles,
+  clickAndLeave,
+  openEditor,
+  viewportPoints,
+  type PagePoint,
+} from './support';
 
 /**
  * Time every assertion and poll waits for, in milliseconds. The suite runs Chromium with a
@@ -815,13 +821,12 @@ async function capture(
  * @param path - Where to write the screenshot.
  */
 async function keepPageWithMessages(page: Page, path: string): Promise<void> {
-  const style = await page.addStyleTag({
-    content: '.toast-region { visibility: visible !important; }',
-  });
+  const removeStyles = await addPageStyles(
+    page,
+    '.toast-region { visibility: visible !important; }',
+  );
   await page.screenshot({ path });
-  await style.evaluate((element) => {
-    if (element instanceof Element) element.remove();
-  });
+  await removeStyles();
 }
 
 /**
@@ -1282,9 +1287,7 @@ test('F9.2 Capture PNG downloads a PNG of the viewport without the interface whi
   expect(sameAsCanvas.sameSize).toBe(true);
   expect(sameAsCanvas.changed).toBeLessThan(SCREENSHOT_EDGE_NOISE);
   // The hint "Clic : ajouter un voxel…" over the bottom of the canvas is not in the file.
-  await page.addStyleTag({
-    content: '.viewport-hint { visibility: visible !important; }',
-  });
+  await addPageStyles(page, '.viewport-hint { visibility: visible !important; }');
   await expect(page.locator('.viewport-hint')).toBeVisible();
   const withHint = await settledScreenshot(canvas);
   expect(
