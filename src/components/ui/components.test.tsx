@@ -1,13 +1,14 @@
 /**
  * Behavior tests of the generic components: disabled and loading buttons, tooltips, the
- * on/off switch, number field keys, menu keyboard navigation, field errors and drop-down
- * list.
+ * on/off switch, number field keys, menu keyboard navigation, field errors, drop-down
+ * list, and where a dialog puts its scroll position and the focus when it opens.
  */
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
-import { describe, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { Button } from './Button';
+import { Dialog } from './Dialog';
 import { NumberField, TextField } from './Field';
 import { MenuButton } from './Menu';
 import { Select } from './Select';
@@ -336,5 +337,109 @@ describe('Select', () => {
     expect(list).toHaveValue('1');
     fireEvent.change(list, { target: { value: '2' } });
     expect(onChange).toHaveBeenCalledWith('2');
+  });
+});
+
+/** Bottom edge of the open dialog in the simulated window, in pixels from its top. */
+const DIALOG_BOTTOM = 760;
+
+/**
+ * Gives `<dialog>` the modal methods the simulated DOM lacks, acting as a browser does
+ * when the dialog opens: the first button of the dialog gets the focus and the dialog
+ * scrolls to it. Also lays the dialog and its content out, the simulated DOM having no
+ * layout.
+ *
+ * @param controlBottom - Bottom edge of every element inside the dialog, in pixels from
+ *   the top of the window, with the dialog scrolled to its top.
+ * @param scrolledTo - Scroll position the dialog is left at by the opening, in pixels.
+ * @remarks Replaces prototype methods; `vi.restoreAllMocks()` restores the layout. The
+ *   dialog methods stay installed (harmless: no other test of the file opens a dialog).
+ */
+function stubModalDialog(controlBottom: number, scrolledTo: number): void {
+  HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) {
+    this.setAttribute('open', '');
+    this.querySelector('button')?.focus();
+    this.scrollTop = scrolledTo;
+  };
+  HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) {
+    this.removeAttribute('open');
+  };
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: Element,
+  ) {
+    const bottom = this instanceof HTMLDialogElement ? DIALOG_BOTTOM : controlBottom;
+    return new DOMRect(0, 0, 640, bottom);
+  });
+}
+
+/** Help dialog whose only control is its "Fermer" button, opened as a parent would. */
+function HelpDialog() {
+  const [open, setOpen] = useState(false);
+  const close = (): void => {
+    setOpen(false);
+  };
+  return (
+    <>
+      <Button
+        label="Ouvrir l'aide"
+        onClick={() => {
+          setOpen(true);
+        }}
+      />
+      <Dialog open={open} title="Raccourcis" onClose={close}>
+        <p>Liste des raccourcis.</p>
+        <Button label="Fermer" onClick={close} />
+      </Dialog>
+    </>
+  );
+}
+
+describe('Dialog', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** Opens the help dialog from its button, which has the focus, and returns both. */
+  function openHelp() {
+    render(<HelpDialog />);
+    const opener = screen.getByRole('button', { name: "Ouvrir l'aide" });
+    opener.focus();
+    fireEvent.click(opener);
+    return { opener, dialog: screen.getByRole('dialog', { name: 'Raccourcis' }) };
+  }
+
+  test('opens on its start and takes the focus when its first control is further down than the window', () => {
+    stubModalDialog(DIALOG_BOTTOM + 440, 488);
+    const { opener, dialog } = openHelp();
+
+    expect(dialog.scrollTop).toBe(0);
+    expect(dialog).toHaveFocus();
+    // Focusable by script only: Tab goes straight to the controls of the dialog.
+    expect(dialog).toHaveAttribute('tabindex', '-1');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Fermer' }));
+    expect(dialog).not.toHaveAttribute('open');
+    expect(opener).toHaveFocus();
+  });
+
+  test('leaves the focus on its first control when it is in view from the start', () => {
+    stubModalDialog(DIALOG_BOTTOM - 24, 0);
+    const { opener, dialog } = openHelp();
+
+    expect(dialog.scrollTop).toBe(0);
+    expect(screen.getByRole('button', { name: 'Fermer' })).toHaveFocus();
+
+    fireEvent(dialog, new Event('cancel', { cancelable: true }));
+    expect(dialog).not.toHaveAttribute('open');
+    expect(opener).toHaveFocus();
+  });
+
+  test('opens on its start again after it was left scrolled, focus kept on a control in view', () => {
+    // Chromium brings back the scroll position the dialog had when it was last closed.
+    stubModalDialog(DIALOG_BOTTOM - 24, 150);
+    const { dialog } = openHelp();
+
+    expect(dialog.scrollTop).toBe(0);
+    expect(screen.getByRole('button', { name: 'Fermer' })).toHaveFocus();
   });
 });
