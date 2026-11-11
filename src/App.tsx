@@ -12,7 +12,7 @@ import { exportGlb } from './features/formats/glb';
 import { exportVox, importVox } from './features/formats/vox';
 import { EditorShell, Timeline, type FileActions } from './features/shell';
 import { openProject, saveProject, useSceneStorage } from './features/storage';
-import { capturePng } from './features/viewport/maquette';
+import { capturePng, createCapturePngAction } from './features/viewport/maquette';
 
 /** Handlers of the top-bar file actions. */
 const FILE_ACTIONS: FileActions = {
@@ -22,6 +22,8 @@ const FILE_ACTIONS: FileActions = {
   exportGlb,
   exportVox,
   capturePng,
+  // Twice the pixels of the viewport on each side, for a sharper still.
+  capturePngDouble: createCapturePngAction(2),
 };
 
 /**

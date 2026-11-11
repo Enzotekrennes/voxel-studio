@@ -137,3 +137,24 @@
     display: none;
   }
 }
+
+/* Up to 1599px, the top bar keeps its room for the label of the preview switch. */
+@media (max-width: 1599px) {
+  .button--label-widest-only {
+    padding: 0;
+    width: var(--size-control);
+  }
+
+  .button--label-widest-only .button__label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  .button--label-widest-only .button__label + .icon {
+    display: none;
+  }
+}

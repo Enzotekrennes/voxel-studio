@@ -39,12 +39,15 @@ import {
   KEY_LIGHT_AZIMUTH_DEGREES,
   KEY_LIGHT_ELEVATION_DEGREES,
   KEY_LIGHT_INTENSITY,
+  MAQUETTE_FILL_LIGHT_INTENSITY,
+  MAQUETTE_KEY_LIGHT_INTENSITY,
   SHADOW_BIAS,
   SHADOW_FRUSTUM_MARGIN,
   SHADOW_INTENSITY,
   SHADOW_MAP_SIZE,
   SHADOW_RADIUS,
   TABLE_FADE_START,
+  TABLE_FADE_STOP_COUNT,
   TABLE_ROUGHNESS,
   TABLE_SIZE_FACTOR,
 } from './render-config';
@@ -67,10 +70,13 @@ export interface Stage {
   /**
    * Prepares the stage for one of the two renderings.
    *
-   * @param enabled - `true` for the maquette preview: the key light casts shadows and
-   *   the table writes its depth, so that the voxels standing on it darken it where
-   *   they touch it. `false` (the state of a new stage) for the editing view: no shadow,
-   *   and nothing lying on the table plane writes depth.
+   * @param enabled - `true` for the maquette preview (and the PNG capture drawn like
+   *   it): the key light casts shadows, the table writes its depth, so that the voxels
+   *   standing on it darken it where they touch it, the darker footprint of the grid is
+   *   hidden (a plain table) and the lights take the balance of the preview, a brighter
+   *   key and a dimmer fill. `false` (the state of a new stage) for the editing view: no
+   *   shadow, nothing lying on the table plane writes depth, the footprint marks the
+   *   editable area and the lights take their editing intensities.
    * @remarks The shadows are only drawn while the renderer has its shadow map enabled.
    */
   setMaquetteRendering(enabled: boolean): void;
@@ -91,20 +97,18 @@ const RENDER_ORDER_TABLE_DEPTH = 2.5;
 const RENDER_ORDER_GRID = 3;
 const RENDER_ORDER_AXES = 4;
 
+/** A color of a radial gradient and where it sits, as a fraction of the radius, 0 to 1. */
+type GradientStop = readonly [offset: number, color: string];
+
 /**
  * Draws a radial gradient into a square texture.
  *
- * @param innerColor - CSS color at the center, up to `innerStop`.
- * @param outerColor - CSS color at the edge of the inscribed circle and beyond.
- * @param innerStop - Fraction of the radius, 0 to 1, where the blend starts.
+ * @param stops - Colors from the center outward, offsets increasing; the last color
+ *   also fills the corners, beyond the inscribed circle.
  * @returns The texture; the caller sets its color space and disposes of it.
  * @throws Error when the browser provides no 2D canvas context.
  */
-function createRadialGradientTexture(
-  innerColor: string,
-  outerColor: string,
-  innerStop: number,
-): CanvasTexture {
+function createRadialGradientTexture(stops: readonly GradientStop[]): CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = GRADIENT_TEXTURE_SIZE;
   canvas.height = GRADIENT_TEXTURE_SIZE;
@@ -116,11 +120,35 @@ function createRadialGradientTexture(
   }
   const half = GRADIENT_TEXTURE_SIZE / 2;
   const gradient = context.createRadialGradient(half, half, 0, half, half, half);
-  gradient.addColorStop(innerStop, innerColor);
-  gradient.addColorStop(1, outerColor);
+  for (const [offset, color] of stops) gradient.addColorStop(offset, color);
   context.fillStyle = gradient;
   context.fillRect(0, 0, GRADIENT_TEXTURE_SIZE, GRADIENT_TEXTURE_SIZE);
   return new CanvasTexture(canvas);
+}
+
+/**
+ * Lists the stops of the opacity of the table, as gray levels (white = opaque): opaque up
+ * to `TABLE_FADE_START`, then fading out along a smoothstep curve to transparent at the
+ * edge. The curve starts and ends flat, so neither the start of the fade nor the far edge
+ * of the table draws a line, even from a low camera where the whole fade is squeezed
+ * into a narrow band of the image.
+ *
+ * @returns The stops, from the center outward.
+ */
+function tableFadeStops(): GradientStop[] {
+  const gray = (opacity: number): string => {
+    const level = String(Math.round(opacity * 255));
+    return `rgb(${level} ${level} ${level})`;
+  };
+  const stops: GradientStop[] = [[0, gray(1)]];
+  for (let index = 0; index <= TABLE_FADE_STOP_COUNT; index += 1) {
+    const along = index / TABLE_FADE_STOP_COUNT;
+    stops.push([
+      TABLE_FADE_START + (1 - TABLE_FADE_START) * along,
+      gray(1 - along * along * (3 - 2 * along)),
+    ]);
+  }
+  return stops;
 }
 
 /**
@@ -207,13 +235,14 @@ function gridLinePoints(size: Vec3): { minor: number[]; major: number[] } {
  *
  * The table is much wider than the grid and fades to transparent toward its edge, so it
  * melts into the backdrop without a visible horizon. The footprint of the grid is a
- * slightly darker band carrying the grid lines; the three axis lines start at the grid
- * origin and run along the scene size. Lighting is a warm key light from the upper front
- * left and a hemisphere fill. The stage starts in the editing look, without cast
- * shadows; see `Stage.setMaquetteRendering`.
+ * slightly darker band carrying the grid lines (editing view only); the three axis
+ * lines start at the grid origin and run along the scene size. Lighting is a warm key
+ * light from the upper front left and a hemisphere fill. The stage starts in the editing
+ * look, without cast shadows; see `Stage.setMaquetteRendering`.
  *
  * The key light stands where its shadow camera, fitted to the grid, needs it. Only its
- * direction matters to the lighting, so both render modes are lit alike.
+ * direction matters to the lighting: both render modes are lit from the same side, with
+ * their own balance between the key light and the fill.
  *
  * @param size - Scene size in voxels; y is the height.
  * @param colors - Scene colors read from the design tokens.
@@ -225,14 +254,13 @@ export function createStage(size: Vec3, colors: SceneColors): Stage {
   const centerX = size.x / 2;
   const centerZ = size.z / 2;
 
-  const backdrop = createRadialGradientTexture(
-    colors.backdropCenter,
-    colors.backdropEdge,
-    0,
-  );
+  const backdrop = createRadialGradientTexture([
+    [0, colors.backdropCenter],
+    [1, colors.backdropEdge],
+  ]);
   backdrop.colorSpace = SRGBColorSpace;
 
-  const tableFade = createRadialGradientTexture('#ffffff', '#000000', TABLE_FADE_START);
+  const tableFade = createRadialGradientTexture(tableFadeStops());
   const tableSide = Math.max(size.x, size.z) * TABLE_SIZE_FACTOR;
   const table = createFlatLayer(
     tableSide,
@@ -355,6 +383,11 @@ export function createStage(size: Vec3, colors: SceneColors): Stage {
     setMaquetteRendering(enabled) {
       keyLight.castShadow = enabled;
       tableDepth.visible = enabled;
+      footprint.visible = !enabled;
+      keyLight.intensity = enabled ? MAQUETTE_KEY_LIGHT_INTENSITY : KEY_LIGHT_INTENSITY;
+      fillLight.intensity = enabled
+        ? MAQUETTE_FILL_LIGHT_INTENSITY
+        : FILL_LIGHT_INTENSITY;
     },
     dispose() {
       for (const drawable of drawables) {

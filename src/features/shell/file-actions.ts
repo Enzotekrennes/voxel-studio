@@ -1,6 +1,7 @@
 /**
  * Extension point of the top bar for the file actions built by later features (open,
- * save, .vox import and export, .glb export, PNG capture). Exposes the action ids, the
+ * save, .vox import and export, .glb export, PNG capture at the size of the viewport or
+ * at twice that size). Exposes the action ids, the
  * handler type and the description of each button. An action without a handler is shown
  * disabled; passing a handler to `EditorShell` enables its button and its shortcut.
  */
@@ -9,7 +10,13 @@ import type { ViewportEngine } from '../viewport';
 
 /** File actions of the top bar. */
 export type FileActionId =
-  'open' | 'save' | 'importVox' | 'exportGlb' | 'exportVox' | 'capturePng';
+  | 'open'
+  | 'save'
+  | 'importVox'
+  | 'exportGlb'
+  | 'exportVox'
+  | 'capturePng'
+  | 'capturePngDouble';
 
 /** What a file action receives when it runs. */
 export interface FileActionContext {
@@ -48,6 +55,7 @@ export const FILE_ACTION_DESCRIPTIONS: Readonly<
   exportGlb: { label: '.glb avec étapes' },
   exportVox: { label: '.vox' },
   capturePng: { label: 'Capture PNG' },
+  capturePngDouble: { label: 'Capture PNG ×2' },
 };
 
 /** Tooltip of a file action whose feature is not plugged in yet. */

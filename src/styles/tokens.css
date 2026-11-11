@@ -113,9 +113,9 @@
   --scene-backdrop-center: #2b2724;
   --scene-backdrop-edge: #161412;
   /* Table top: light oak, kept desaturated so voxel colors read true against it. */
-  --scene-table: #cdba9c;
-  /* Darker band marking the editable grid footprint on the table. */
-  --scene-table-footprint: #c2ad8d;
+  --scene-table: #dacab0;
+  /* Darker band marking the editable grid footprint on the table (editing view only). */
+  --scene-table-footprint: #cebc9f;
   /* Grid lines drawn on the footprint; alpha is applied by the viewport (see design.md). */
   --scene-grid-minor: #3a2e20;
   --scene-grid-major: #2a2016;

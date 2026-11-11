@@ -330,20 +330,33 @@ const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0
  * @param canvas - The canvas of the viewport; it gets the focus back afterwards.
  * @param announcement - Text of the message the capture must show, when given. It is
  *   watched for while the capture runs: a success message only stays a few seconds.
+ * @param size - `double` to choose "×2" in the menu of sizes next to the button instead
+ *   of pressing the button itself (size of the viewport).
  * @returns The file, checked to be a PNG, with the size its header declares.
  */
 async function capture(
   page: Page,
   canvas: Locator,
   announcement?: string,
+  size: 'viewport' | 'double' = 'viewport',
 ): Promise<CapturedFile> {
   const downloading = page.waitForEvent('download');
   const announced =
     announcement === undefined
       ? Promise.resolve()
       : expect(message(page, announcement)).not.toHaveCount(0, { timeout: 30_000 });
-  await page.getByRole('button', { name: 'Capture PNG' }).focus();
-  await page.keyboard.press('Enter');
+  if (size === 'viewport') {
+    await page.getByRole('button', { name: 'Capture PNG' }).focus();
+    await page.keyboard.press('Enter');
+  } else {
+    // The menu opens from the keyboard on its first item; the second one is ×2.
+    await page.getByRole('button', { name: 'Taille de la capture' }).focus();
+    await page.keyboard.press('Enter');
+    const double = page.getByRole('menuitem', { name: '×2 · double taille' });
+    await page.keyboard.press('ArrowDown');
+    await expect(double).toBeFocused();
+    await page.keyboard.press('Enter');
+  }
   const download = await downloading;
   await announced;
   const bytes = await readFile(await download.path());
@@ -793,6 +806,97 @@ test('Capture PNG downloads the preview without interface, whatever the mode sho
 
   await expect(previewSwitch(page)).toHaveAttribute('aria-checked', 'true');
   await expectCanvas(canvas, preview, true);
+});
+
+test('the ×2 capture of the menu of sizes downloads the preview at twice the size of the viewport', async ({
+  page,
+}) => {
+  test.setTimeout(PREVIEW_TEST_TIMEOUT_MS);
+  const canvas = await openEditor(page);
+  const { center, away } = await viewportPoints(canvas);
+  await clickAndLeave(page, center, away);
+  await expect(page.getByRole('contentinfo')).toContainText('· 1 voxel');
+  await canvas.focus();
+  const edit = await settledScreenshot(canvas);
+  const size = await bufferSize(canvas);
+  const double = { width: 2 * size.width, height: 2 * size.height };
+
+  const captured = await capture(
+    page,
+    canvas,
+    `« Scène sans titre.png » capturé · ${String(double.width)} × ${String(double.height)} px`,
+    'double',
+  );
+  expect(captured.fileName).toBe('Scène sans titre.png');
+  expect({ width: captured.width, height: captured.height }).toEqual(double);
+
+  // The same picture as the capture at the size of the viewport, only sharper: brought
+  // back to that size, it is the ×1 file within the rounding of the downscale.
+  const single = await capture(page, canvas);
+  expect({ width: single.width, height: single.height }).toEqual(size);
+  const reduced = await page.evaluate(
+    async ({ base64, width, height }) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${base64}`;
+      await image.decode();
+      const target = document.createElement('canvas');
+      target.width = width;
+      target.height = height;
+      const context = target.getContext('2d');
+      if (context === null) throw new Error('No 2D canvas context to scale a PNG.');
+      context.imageSmoothingQuality = 'high';
+      context.drawImage(image, 0, 0, width, height);
+      const blob = await new Promise<Blob | null>((resolve) => {
+        target.toBlob(resolve, 'image/png');
+      });
+      if (blob === null) throw new Error('The scaled image could not be encoded.');
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      let binary = '';
+      for (const byte of bytes) binary += String.fromCharCode(byte);
+      return btoa(binary);
+    },
+    { base64: captured.bytes.toString('base64'), ...size },
+  );
+  const difference = await compareImages(
+    page,
+    single.bytes,
+    Buffer.from(reduced, 'base64'),
+    SCREENSHOT_TOLERANCE,
+  );
+  expect(difference.sameSize).toBe(true);
+  // Only edges may differ (the sampling of a finer image), never whole areas.
+  expect(difference.changed).toBeLessThan((size.width * size.height) / 100);
+
+  // The view is left as it was, in the editing view.
+  await expect(previewSwitch(page)).toHaveAttribute('aria-checked', 'false');
+  await expectCanvas(canvas, edit, true);
+});
+
+test('the switch of the preview shows its label from 1440 px, and the top bar never scrolls sideways', async ({
+  page,
+}) => {
+  await openEditor(page);
+  const label = previewSwitch(page).getByText('Aperçu maquette');
+  for (const width of [1024, 1280, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const overflow = await page.evaluate(() => {
+      const bar = document.querySelector('header');
+      if (bar === null) throw new Error('No top bar.');
+      return {
+        page: document.documentElement.scrollWidth - window.innerWidth,
+        bar: bar.scrollWidth - bar.clientWidth,
+      };
+    });
+    expect(overflow, `${String(width)} px`).toEqual({ page: 0, bar: 0 });
+    const shown = await label.evaluate(
+      (element) => element.getBoundingClientRect().width,
+    );
+    if (width < 1440) expect(shown, `${String(width)} px`).toBeLessThanOrEqual(1);
+    else expect(shown, `${String(width)} px`).toBeGreaterThan(50);
+  }
+  // Below 1440 px, the name of the switch stays its accessible name.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(previewSwitch(page)).toBeVisible();
 });
 
 for (const { title, simulate, reason } of PREVIEW_FAILURES) {

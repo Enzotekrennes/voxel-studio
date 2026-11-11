@@ -625,6 +625,7 @@ describe('top bar', () => {
       'Importer .vox',
       'Exporter',
       'Capture PNG',
+      'Taille de la capture',
     ]) {
       const button = screen.getByRole('button', { name });
       expect(button).toHaveAttribute('aria-disabled', 'true');
@@ -718,7 +719,7 @@ describe('top bar', () => {
     expect(engineCalls.renderModes).toEqual(['edit', 'maquette', 'edit']);
   });
 
-  test('sits between the history buttons and Capture PNG, before the shortcut help', () => {
+  test('sits between the history buttons and the capture buttons, before the shortcut help', () => {
     render(<EditorShell />);
     const names = within(screen.getByRole('banner'))
       .getAllByRole('button')
@@ -728,12 +729,78 @@ describe('top bar', () => {
       )
       .map((control) => control.textContent);
 
-    expect(names.slice(-5)).toEqual([
+    expect(names.slice(-6)).toEqual([
       'Annuler',
       'Rétablir',
       'Aperçu maquette',
       'Capture PNG',
+      'Taille de la capture',
       'Raccourcis',
+    ]);
+  });
+
+  test('captures at the size of the viewport in one click, and at twice that size from the menu of sizes', async () => {
+    let finishCapture: () => void = () => undefined;
+    const capturePng = vi.fn();
+    const capturePngDouble = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishCapture = resolve;
+        }),
+    );
+    render(<EditorShell fileActions={{ capturePng, capturePngDouble }} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Capture PNG' }));
+    await waitFor(() => {
+      expect(capturePng).toHaveBeenCalledOnce();
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Capture PNG' })).not.toHaveAttribute(
+        'aria-busy',
+      );
+    });
+
+    const sizes = screen.getByRole('button', { name: 'Taille de la capture' });
+    expect(sizes).toHaveAttribute('aria-haspopup', 'menu');
+    fireEvent.click(sizes);
+    expect(
+      within(screen.getByRole('menu', { name: 'Taille de la capture' }))
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent),
+    ).toEqual(['×1 · taille de la vue', '×2 · double taille']);
+    fireEvent.click(screen.getByRole('menuitem', { name: '×2 · double taille' }));
+
+    // While it runs: the main button is busy, the menu cannot open, and says why.
+    expect(
+      await screen.findByRole('button', { name: 'Capture PNG en cours' }),
+    ).toHaveAttribute('aria-busy', 'true');
+    expect(capturePngDouble).toHaveBeenCalledOnce();
+    expect(capturePng).toHaveBeenCalledOnce();
+    const busySizes = screen.getByRole('button', { name: 'Taille de la capture' });
+    expect(busySizes).toHaveAttribute('aria-disabled', 'true');
+    expect(busySizes).toHaveAccessibleDescription(
+      expect.stringContaining('Capture en cours'),
+    );
+    fireEvent.click(busySizes);
+    expect(screen.queryByRole('menu')).toBeNull();
+
+    act(() => {
+      finishCapture();
+    });
+    expect(
+      await screen.findByRole('button', { name: 'Capture PNG' }),
+    ).not.toHaveAttribute('aria-busy');
+    expect(
+      screen.getByRole('button', { name: 'Taille de la capture' }),
+    ).not.toHaveAttribute('aria-disabled');
+  });
+
+  test('offers only the capture sizes that are plugged in', () => {
+    render(<EditorShell fileActions={{ capturePng: vi.fn() }} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Taille de la capture' }));
+
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+      '×1 · taille de la vue',
     ]);
   });
 

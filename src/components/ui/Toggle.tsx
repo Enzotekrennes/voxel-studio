@@ -11,11 +11,11 @@ import { Tooltip, type TooltipPlacement } from './Tooltip';
 import './toggle.css';
 
 /**
- * When the label of a switch is shown: as for a button (always, never, or only on windows
- * of 1280px and more), or only on windows of 1600px and more, for a bar that labelled
- * buttons already fill at the 1440px of the reference layout.
+ * When the label of a switch is shown: as for a button (see `LabelVisibility`), or only
+ * on windows of 1440px and more, the width of the reference layout, for a bar that
+ * labelled buttons fill below it.
  */
-export type ToggleLabelVisibility = LabelVisibility | 'widest-only';
+export type ToggleLabelVisibility = LabelVisibility | 'reference-only';
 
 /** Props of {@link Toggle}. */
 export interface ToggleProps {
@@ -48,7 +48,9 @@ export interface ToggleProps {
  * Renders a 32px switch with its rest, hover, keyboard focus, pressed, on and disabled
  * states. On, the track takes the accent color and the thumb moves to the right, so the
  * state never relies on color alone; assistive technologies announce it from
- * `role="switch"` and `aria-checked`.
+ * `role="switch"` and `aria-checked`. Hovered or pressed, the track follows the hover
+ * and pressed colors of the accent (on) or the thumb lights up (off). It has no loading
+ * state: flipping it is instantaneous for the interface, whatever the caller then does.
  *
  * @param props - See {@link ToggleProps}.
  * @returns The switch, wrapped in its tooltip when it may have something to show.

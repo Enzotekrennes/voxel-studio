@@ -24,7 +24,11 @@
 
 .editor__top {
   grid-area: top;
-  z-index: var(--z-panel);
+  /*
+   * One step above the other panels: the menus and tooltips of its right end (capture
+   * sizes, shortcut help) drop over the palette panel, which would otherwise cover them.
+   */
+  z-index: calc(var(--z-panel) + 1);
   border-bottom: 1px solid var(--color-border);
   background: var(--color-surface);
 }
@@ -142,11 +146,12 @@
 }
 
 /*
- * From 1280px the buttons of the top bar show their labels; up to 1439px that leaves no
- * room for the full status text next to the scene name, so its short form is shown. The
- * full text stays readable by assistive technologies.
+ * From 1280px the buttons of the top bar show their labels, and from 1440px the switch
+ * of the preview too; up to 1599px that leaves no room for the full status text next to
+ * the scene name, so its short form is shown. The full text stays readable by assistive
+ * technologies.
  */
-@media (min-width: 1280px) and (max-width: 1439px) {
+@media (min-width: 1280px) and (max-width: 1599px) {
   .save-status__full {
     position: absolute;
     width: 1px;
@@ -180,6 +185,12 @@
   align-items: center;
   gap: var(--space-1);
   margin-left: auto;
+}
+
+/* Split button of the capture: the button and the chevron of its menu touch. */
+.topbar__capture {
+  display: flex;
+  align-items: center;
 }
 
 /* ------------------------------------------------------------------ */

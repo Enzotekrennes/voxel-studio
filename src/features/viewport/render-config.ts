@@ -66,14 +66,29 @@ export const VOXEL_ROUGHNESS = 0.8;
 /** Roughness of the table top: matte wood. */
 export const TABLE_ROUGHNESS = 0.9;
 
-/** Side of the table, as a multiple of the largest horizontal scene dimension: much wider than the grid. */
-export const TABLE_SIZE_FACTOR = 14;
+/**
+ * Side of the table, as a multiple of the largest horizontal scene dimension: much wider
+ * than the grid, yet small enough for its faded edge to show in the view, so the model
+ * stands on a pool of light wood against the dark backdrop, as in the Blender render.
+ * Tuned by eye (T16): at 14 the table filled the whole view and its far fade collapsed
+ * into a sharp horizon line from a low camera.
+ */
+export const TABLE_SIZE_FACTOR = 6;
 
 /**
  * Fraction of the table radius where it starts to fade into the backdrop; the table is
- * fully transparent at its edge, so no horizon line shows.
+ * fully transparent at its edge, so no horizon line shows. With the table size above,
+ * 0.3 keeps the table opaque under the whole grid (0.9 of the largest dimension from its
+ * center) and leaves the rest of the radius to a gentle fade.
  */
 export const TABLE_FADE_START = 0.3;
+
+/**
+ * Number of steps of the smoothstep curve along which the table fades out, drawn as the
+ * stops of a gradient: the canvas blends linearly between them, and 8 already makes the
+ * curve indistinguishable from a smooth one.
+ */
+export const TABLE_FADE_STOP_COUNT = 8;
 
 /** Opacity of the thin grid lines. */
 export const GRID_MINOR_OPACITY = 0.18;
@@ -151,7 +166,8 @@ export const KEYBOARD_ZOOM_STEP_FACTOR = 1.2;
 export const KEYBOARD_PAN_STEP_FACTOR = 0.05;
 
 // ---------------------------------------------------------------------------
-// Maquette preview. Starting values from the design; they are meant to be tuned by eye.
+// Maquette preview. Starting values from the design, tuned by eye in T16 against the
+// Blender render of the demo scene (light wood table, warm dark backdrop, soft shadow).
 // ---------------------------------------------------------------------------
 
 /**
@@ -161,14 +177,30 @@ export const KEYBOARD_PAN_STEP_FACTOR = 0.05;
  */
 export const MAQUETTE_SAMPLES = 4;
 
+/**
+ * Intensity of the key light in the maquette preview, higher than in the editing view
+ * (2.4). With the fill lowered below, lit faces and the table come out brighter, closer
+ * to the Blender render, while the shadow and the faces turned away from the light
+ * deepen: the cast shadow reads at a glance. Above about 3.5, white voxels clip.
+ */
+export const MAQUETTE_KEY_LIGHT_INTENSITY = 3.4;
+
+/**
+ * Intensity of the hemisphere fill in the maquette preview, lower than in the editing
+ * view (1.6): it sets how dark the shadows get; see the key light above.
+ */
+export const MAQUETTE_FILL_LIGHT_INTENSITY = 1.3;
+
 /** Side of the shadow map of the key light, in texels: the design asks for 2048. */
 export const SHADOW_MAP_SIZE = 2048;
 
 /**
  * Radius of the soft shadow filter, in texels of the shadow map: the width of the blurred
- * edge of a shadow. The design asks for about 4.
+ * edge of a shadow. The design started at about 4, which left the edges of the shadows
+ * almost sharp on small scenes; 6 softens them (about 0.2 voxel on a 48-voxel scene,
+ * 0.4 on a 128-voxel one) before the 5 samples of the filter turn into visible grain.
  */
-export const SHADOW_RADIUS = 4;
+export const SHADOW_RADIUS = 6;
 
 /**
  * Share of the key light a shadow removes, 0 (no shadow) to 1. The hemisphere fill still
@@ -193,10 +225,12 @@ export const SHADOW_FRUSTUM_MARGIN = 2;
 
 /**
  * Radius of the screen-space ambient occlusion, in voxels: how far a surface looks for
- * what hides the ambient light. The design asks for about half a voxel, which darkens
- * the foot of the walls and the inner corners without dimming whole faces.
+ * what hides the ambient light. The design started at half a voxel, which only showed
+ * as a thin line in the corners; one voxel darkens the foot of the walls, the steps of a
+ * terrace and the contact with the table, while flat faces, with nothing within reach,
+ * stay clean.
  */
-export const SCREEN_OCCLUSION_RADIUS = 0.5;
+export const SCREEN_OCCLUSION_RADIUS = 1;
 
 /**
  * Number of depth samples of the ambient occlusion per pixel. 16 is the default of the
@@ -213,9 +247,10 @@ export const SCREEN_OCCLUSION_THICKNESS = 1;
 
 /**
  * Exponent applied to the ambient occlusion: 1 keeps the computed value, more deepens
- * the dark corners.
+ * the dark corners. 2 makes the occlusion read in the hollows; an unoccluded pixel
+ * (value 1) stays at 1 whatever the exponent, so flat faces are not dimmed by it.
  */
-export const SCREEN_OCCLUSION_CONTRAST = 1;
+export const SCREEN_OCCLUSION_CONTRAST = 2;
 
 /** Strength of the ambient occlusion in the final image, 0 (none) to 1 (as computed). */
 export const SCREEN_OCCLUSION_INTENSITY = 1;
@@ -249,9 +284,12 @@ export const BEVEL_WIDTH = 0.06;
 /**
  * How far the surface direction turns at the very edge of a face: 1 turns it halfway
  * toward the neighboring face (45°), so two faces of a cube meet without a crease, as a
- * rounded edge does; lower values flatten the bevel.
+ * rounded edge does; lower values flatten the bevel. Every edge is beveled, also between
+ * two voxels of a flat surface: at 1 those joints drew a dark and light grid over every
+ * flat area (a road, a slab). 0.3 keeps a catch of light on the edges of the model and
+ * leaves a faint joint that still tells the voxels apart.
  */
-export const BEVEL_STRENGTH = 1;
+export const BEVEL_STRENGTH = 0.3;
 
 /** Scale factors offered for the PNG capture, relative to the pixels of the viewport. */
 export const CAPTURE_SCALES = [1, 2] as const;

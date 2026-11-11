@@ -1,7 +1,8 @@
 /**
  * Top bar of the editor: product name, name of the scene with its save status, scene and
- * file actions, undo and redo, the switch of the maquette preview, PNG capture and
- * shortcut help. Exposes `TopBar`. Undo and redo act on the editing store and are
+ * file actions, undo and redo, the switch of the maquette preview, PNG capture (at the
+ * size of the viewport, or at twice that size from its menu) and shortcut help. Exposes
+ * `TopBar`. Undo and redo act on the editing store and are
  * disabled while editing is locked (step replay); file actions come from the
  * `FileActions` extension point and are disabled when absent; the switch acts on the
  * render mode store of the viewport.
@@ -43,8 +44,9 @@ const EXPORT_ACTIONS: readonly FileActionId[] = ['exportGlb', 'exportVox'];
 /**
  * Shows the name of the scene being edited and whether it has changes not saved in a
  * project file: a colored dot with its text, never the color alone (design.md). From
- * 1280 to 1439px of window width, where the buttons show their labels and the bar is
- * full, "Modifications non enregistrées" is displayed as "Non enregistré".
+ * 1280 to 1599px of window width, where the buttons show their labels and the bar is
+ * full (from 1440px with the label of the preview switch too), "Modifications non
+ * enregistrées" is displayed as "Non enregistré".
  *
  * @returns The block, or nothing while no scene is open.
  */
@@ -86,8 +88,9 @@ function SceneStatus() {
  * Switch between the editing view and the maquette preview of the viewport. Editing
  * goes on in both. Once the preview turned out unable to run on the graphics card, the
  * switch is off and disabled, with the reason in its tooltip. Its label shows from
- * 1600px of window width: below, the labelled buttons leave it no room, and the scene
- * name and its save status would be squeezed out; the name is then in the tooltip.
+ * 1440px of window width, the reference layout, where the capture buttons give it their
+ * room (see {@link CaptureButtons}); below, the labelled buttons leave it none, and the
+ * scene name would be squeezed out: the name of the switch is then in its tooltip.
  *
  * @returns The switch.
  */
@@ -98,7 +101,7 @@ function MaquetteToggle() {
     <Toggle
       label="Aperçu maquette"
       checked={mode === 'maquette'}
-      labelVisibility="widest-only"
+      labelVisibility="reference-only"
       tooltipPlacement="bottom-end"
       disabled={!availability.available}
       disabledReason={
@@ -110,6 +113,79 @@ function MaquetteToggle() {
         renderModeStore.getState().setMode(checked ? 'maquette' : 'edit');
       }}
     />
+  );
+}
+
+/** Action ids of the PNG capture, the size of the viewport first. */
+const CAPTURE_ACTIONS: readonly FileActionId[] = ['capturePng', 'capturePngDouble'];
+
+/** Text of the items of the capture size menu, in the order of `CAPTURE_ACTIONS`. */
+const CAPTURE_SIZE_LABELS: Readonly<Partial<Record<FileActionId, string>>> = {
+  capturePng: '×1 · taille de la vue',
+  capturePngDouble: '×2 · double taille',
+};
+
+/** Props of {@link CaptureButtons}. */
+interface CaptureButtonsProps {
+  /** Handlers of the available file actions; the two capture actions are read. */
+  readonly fileActions: FileActions;
+  /** File action running now, `null` when none. */
+  readonly pendingAction: FileActionId | null;
+  /** Runs a file action that has a handler. */
+  readonly onFileAction: (id: FileActionId) => void;
+}
+
+/**
+ * Split button of the PNG capture: "Capture PNG" captures at the size of the viewport in
+ * one click; the chevron next to it opens the menu of sizes (×1, ×2). Both are icons
+ * only up to 1599px of window width, the label "Capture PNG" in their tooltip, so that
+ * the switch of the preview keeps its label at 1440px. While a capture runs, the main
+ * button shows its loading state and the menu is disabled.
+ *
+ * @param props - See {@link CaptureButtonsProps}.
+ * @returns The two buttons, side by side.
+ */
+function CaptureButtons({
+  fileActions,
+  pendingAction,
+  onFileAction,
+}: CaptureButtonsProps) {
+  const capturing = pendingAction !== null && CAPTURE_ACTIONS.includes(pendingAction);
+  const sizeItems: MenuItem[] = CAPTURE_ACTIONS.filter(
+    (id) => fileActions[id] !== undefined,
+  ).map((id) => ({
+    id,
+    label: CAPTURE_SIZE_LABELS[id] ?? FILE_ACTION_DESCRIPTIONS[id].label,
+    onSelect: () => {
+      onFileAction(id);
+    },
+  }));
+  return (
+    <div className="topbar__capture">
+      <Button
+        label={FILE_ACTION_DESCRIPTIONS.capturePng.label}
+        icon="capture"
+        variant="ghost"
+        labelVisibility="widest-only"
+        tooltipPlacement="bottom-end"
+        disabled={fileActions.capturePng === undefined}
+        disabledReason={UNAVAILABLE_REASON}
+        loading={capturing}
+        onClick={() => {
+          onFileAction('capturePng');
+        }}
+      />
+      <MenuButton
+        label="Taille de la capture"
+        variant="ghost"
+        labelVisibility="hidden"
+        tooltipPlacement="bottom-end"
+        align="end"
+        items={sizeItems}
+        disabled={sizeItems.length === 0 || capturing}
+        disabledReason={capturing ? 'Capture en cours' : UNAVAILABLE_REASON}
+      />
+    </div>
   );
 }
 
@@ -234,12 +310,10 @@ export function TopBar({
 
       <div className="topbar__end">
         <MaquetteToggle />
-        <Button
-          {...fileButton('capturePng')}
-          icon="capture"
-          variant="ghost"
-          labelVisibility="wide-only"
-          tooltipPlacement="bottom-end"
+        <CaptureButtons
+          fileActions={fileActions}
+          pendingAction={pendingAction}
+          onFileAction={onFileAction}
         />
         <Button
           label="Raccourcis"

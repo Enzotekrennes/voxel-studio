@@ -15,9 +15,11 @@ export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
 
 /**
  * When the label is shown: always, never (icon only, the label becomes the accessible
- * name and the tooltip), or only on windows of 1280px and more (top bar rule).
+ * name and the tooltip), only on windows of 1280px and more (top bar rule), or only on
+ * windows of 1600px and more, for a button that gives its room in the top bar to the
+ * label of the preview switch at the 1440px of the reference layout.
  */
-export type LabelVisibility = 'visible' | 'hidden' | 'wide-only';
+export type LabelVisibility = 'visible' | 'hidden' | 'wide-only' | 'widest-only';
 
 /** Props of {@link Button}. */
 export interface ButtonProps {
