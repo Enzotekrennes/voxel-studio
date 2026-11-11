@@ -35,12 +35,12 @@
 }
 
 /* Selected: tinted fill, accent icon and a 3px accent bar on the left edge. */
-.tool-button[aria-pressed='true'] {
+.tool-button[data-selected='true'] {
   background: var(--color-accent-soft);
   color: var(--color-accent);
 }
 
-.tool-button[aria-pressed='true']::before {
+.tool-button[data-selected='true']::before {
   content: '';
   position: absolute;
   top: var(--space-1);
@@ -56,6 +56,25 @@
   cursor: default;
 }
 
-.tool-button[aria-pressed='true'][aria-disabled='true']::before {
+.tool-button[data-selected='true'][aria-disabled='true']::before {
   background: var(--color-text-disabled);
+}
+
+/* Badge under the icon (active symmetry axes): the icon moves up to make room. */
+.tool-button:has(.tool-button__badge) {
+  flex-direction: column;
+  gap: 0;
+}
+
+.tool-button:has(.tool-button__badge) .icon {
+  width: var(--size-icon-small);
+  height: var(--size-icon-small);
+}
+
+.tool-button__badge {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-tight);
+  white-space: nowrap;
 }

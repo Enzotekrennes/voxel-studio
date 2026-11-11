@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { clearToasts } from '../../components/ui';
 import { editingStore } from '../editing';
 import { createCommand, type Scene } from '../scene';
-import { stepsStore } from '../steps';
+import { EDIT_LOCK_PLAYBACK, stepsStore } from '../steps';
 import { markSavedToFile } from '../storage';
 import type { ViewportEngine, ViewportProps } from '../viewport';
 
@@ -24,6 +24,7 @@ const engineCalls = vi.hoisted(() => ({
   rebuildAllChunks: 0,
   mounts: 0,
   maxVisibleStep: 0,
+  symmetryPlanes: null as { x: boolean; y: boolean; z: boolean } | null,
 }));
 
 vi.mock('../viewport', async (importOriginal) => {
@@ -38,6 +39,9 @@ vi.mock('../viewport', async (importOriginal) => {
         canvas: document.createElement('canvas'),
         pointerRay: () => null,
         setCursor: () => undefined,
+        setSymmetryPlanes: (axes: { x: boolean; y: boolean; z: boolean }) => {
+          engineCalls.symmetryPlanes = { ...axes };
+        },
         syncChunks: () => undefined,
         onCameraChange: () => () => undefined,
         setMaxVisibleStep: (step: number) => {
@@ -92,6 +96,10 @@ beforeEach(() => {
   engineCalls.rebuildAllChunks = 0;
   engineCalls.mounts = 0;
   engineCalls.maxVisibleStep = 0;
+  engineCalls.symmetryPlanes = null;
+  for (const axis of ['x', 'y', 'z'] as const) {
+    editingStore.getState().setSymmetryAxis(axis, false);
+  }
 });
 
 afterEach(() => {
@@ -164,7 +172,163 @@ describe('tools', () => {
 
     paint.focus();
     fireEvent.keyDown(paint, { key: 'ArrowDown' });
+    expect(screen.getByRole('button', { name: 'Boîte' })).toHaveFocus();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'End' });
+    expect(screen.getByRole('button', { name: 'Symétrie désactivée' })).toHaveFocus();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'ArrowDown' });
     expect(screen.getByRole('button', { name: 'Ajouter' })).toHaveFocus();
+  });
+
+  test('offers Boîte (B) and Remplissage (R), exclusive with the other tools, each with its hint', () => {
+    render(<EditorShell />);
+    const box = screen.getByRole('button', { name: 'Boîte' });
+    expect(box).toHaveAttribute('aria-keyshortcuts', 'B');
+    fireEvent.click(box);
+    expect(editingStore.getState().activeTool).toBe('box');
+    expect(box).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Ajouter' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+    expect(
+      screen.getByText(
+        'Glisser : créer un pavé plein entre deux coins · Échap : annuler',
+      ),
+    ).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'r' });
+    expect(screen.getByRole('button', { name: 'Remplissage' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(box).toHaveAttribute('aria-pressed', 'false');
+    expect(
+      screen.getByText('Clic : repeindre toute la zone contiguë de la même couleur'),
+    ).toBeInTheDocument();
+  });
+
+  test('shows the dimensions of the box being dragged, and warns when it is too large', () => {
+    render(<EditorShell />);
+    act(() => {
+      editingStore.getState().setBoxPreview({
+        region: { min: { x: 0, y: 0, z: 0 }, max: { x: 11, y: 3, z: 7 } },
+        mirrors: [],
+        size: { x: 12, y: 4, z: 8 },
+        cellCount: 384,
+        exceedsLimit: false,
+      });
+    });
+    expect(screen.getByTestId('box-size')).toHaveTextContent('12 × 4 × 8');
+    expect(screen.queryByText(/Boîte trop grande/)).toBeNull();
+
+    act(() => {
+      editingStore.getState().setBoxPreview({
+        region: { min: { x: 0, y: 0, z: 0 }, max: { x: 99, y: 99, z: 99 } },
+        mirrors: [],
+        size: { x: 100, y: 100, z: 100 },
+        cellCount: 1_000_000,
+        exceedsLimit: true,
+      });
+    });
+    // Shown in the hint and announced by the live region.
+    expect(screen.getAllByText(/^Boîte trop grande : 1\s000\s000 voxels/)).toHaveLength(
+      2,
+    );
+
+    act(() => {
+      editingStore.getState().setBoxPreview(null);
+    });
+    expect(screen.queryByTestId('box-size')).toBeNull();
+    expect(screen.queryByText(/Boîte trop grande/)).toBeNull();
+  });
+});
+
+describe('symmetry', () => {
+  test('opens the menu of axes, turns axes on independently and shows them in a badge', () => {
+    render(<EditorShell />);
+    const button = screen.getByRole('button', { name: 'Symétrie désactivée' });
+    expect(button).toHaveAttribute('aria-haspopup', 'menu');
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    expect(engineCalls.symmetryPlanes).toEqual({ x: false, y: false, z: false });
+
+    fireEvent.click(button);
+    const menu = screen.getByRole('menu', { name: 'Axes de symétrie' });
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    const items = within(menu).getAllByRole('menuitemcheckbox');
+    expect(items).toHaveLength(3);
+    expect(items[0]).toHaveFocus();
+
+    fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: /Axe X/ }));
+    fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: /Axe Z/ }));
+
+    expect(editingStore.getState().symmetry).toEqual({ x: true, y: false, z: true });
+    expect(within(menu).getByRole('menuitemcheckbox', { name: /Axe X/ })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    expect(within(menu).getByRole('menuitemcheckbox', { name: /Axe Y/ })).toHaveAttribute(
+      'aria-checked',
+      'false',
+    );
+    // The setting reaches the mirror planes of the viewport.
+    expect(engineCalls.symmetryPlanes).toEqual({ x: true, y: false, z: true });
+    // Named, announced and badged.
+    const active = screen.getByRole('button', { name: 'Symétrie : X, Z' });
+    // The thin space between the letters is normalized to a space.
+    expect(active).toHaveTextContent('X Z');
+    expect(
+      screen.getByText('Symétrie : X, Z', { selector: '[aria-live]' }),
+    ).toBeInTheDocument();
+  });
+
+  test('works from the keyboard: arrows, Space, Escape gives the focus back', () => {
+    render(<EditorShell />);
+    const button = screen.getByRole('button', { name: 'Symétrie désactivée' });
+    act(() => {
+      button.focus();
+    });
+    fireEvent.keyDown(button, { key: 'ArrowRight' });
+    const menu = screen.getByRole('menu', { name: 'Axes de symétrie' });
+    fireEvent.keyDown(menu, { key: 'ArrowDown' });
+    const axisY = within(menu).getByRole('menuitemcheckbox', { name: /Axe Y/ });
+    expect(axisY).toHaveFocus();
+    // A native button turns Space and Enter into a click.
+    fireEvent.click(axisY);
+    expect(editingStore.getState().symmetry.y).toBe(true);
+
+    fireEvent.keyDown(axisY, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Symétrie : Y' })).toHaveFocus();
+  });
+
+  test('S toggles the X axis from anywhere', () => {
+    render(<EditorShell />);
+    fireEvent.keyDown(window, { key: 's' });
+    expect(screen.getByRole('button', { name: 'Symétrie : X' })).toBeInTheDocument();
+    expect(engineCalls.symmetryPlanes).toEqual({ x: true, y: false, z: false });
+    fireEvent.keyDown(window, { key: 's' });
+    expect(
+      screen.getByRole('button', { name: 'Symétrie désactivée' }),
+    ).toBeInTheDocument();
+  });
+
+  test('is disabled with the reason while editing is locked', () => {
+    render(<EditorShell />);
+    act(() => {
+      editingStore
+        .getState()
+        .setEditLock({ code: EDIT_LOCK_PLAYBACK, reason: 'Locked by the test.' });
+    });
+    const button = screen.getByRole('button', { name: 'Symétrie désactivée' });
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    expect(button).toHaveAccessibleDescription(
+      'Symétrie désactivée · Arrêtez la lecture pour modifier la scène. S',
+    );
+    fireEvent.click(button);
+    expect(screen.queryByRole('menu')).toBeNull();
+    act(() => {
+      editingStore.getState().setEditLock(null);
+    });
   });
 });
 

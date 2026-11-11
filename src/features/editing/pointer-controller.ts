@@ -1,7 +1,8 @@
 /**
  * Link between the mouse, the editing tools and the viewport: the left button drives the
  * active tool on the voxel under the pointer, a drag groups its voxels into one command
- * (or, with the Box tool, spans a block created at the release), the hover cursor
+ * (or, with the Box tool, spans a block created at the release, unless Escape cancels
+ * it), the hover cursor
  * previews the next click with its mirror images, Alt + click picks a color, and the
  * viewport is refreshed after every change of the grid, undo and redo included. Nothing
  * is edited and no cursor is shown while the store has an editing lock.
@@ -104,8 +105,8 @@ interface ActiveBox {
  *   opposite corner (see `resolveBoxCorner`; the last one is kept while the pointer
  *   reaches nothing) and the block is previewed, in the viewport and in `boxPreview` of
  *   the store. Release: the block and its mirror images are created as one command (see
- *   `resolveBoxEdits`). A cancelled pointer, or detaching, drops the box: nothing was
- *   written yet.
+ *   `resolveBoxEdits`). Escape, a cancelled pointer, or detaching drops the box: nothing
+ *   was written yet, and the rest of the drag does nothing until the button is released.
  * - Fill. Press: recolors the region of the pointed voxel as one command (see
  *   `resolveFillEdits`); there is no drag.
  * - Alt + press: color picker. The color of the voxel under the pointer becomes the
@@ -348,6 +349,13 @@ export function attachEditingController(
     refreshCursor();
   };
 
+  // Listened on the document: the focus may be anywhere while the mouse drags in the view.
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.key !== 'Escape' || active?.kind !== 'box') return;
+    event.preventDefault();
+    finishGesture(false);
+  };
+
   /** Shows the mirror planes of the symmetry setting, when the viewport can draw them. */
   const showSymmetryPlanes = (symmetry: SymmetryAxes): void => {
     viewport.setSymmetryPlanes?.(symmetry);
@@ -369,6 +377,8 @@ export function attachEditingController(
   canvas.addEventListener('pointerup', onPointerEnd);
   canvas.addEventListener('pointercancel', onPointerEnd);
   canvas.addEventListener('pointerleave', onPointerLeave);
+  const { ownerDocument } = canvas;
+  ownerDocument.addEventListener('keydown', onKeyDown);
 
   return () => {
     finishGesture(false);
@@ -379,6 +389,7 @@ export function attachEditingController(
     canvas.removeEventListener('pointerup', onPointerEnd);
     canvas.removeEventListener('pointercancel', onPointerEnd);
     canvas.removeEventListener('pointerleave', onPointerLeave);
+    ownerDocument.removeEventListener('keydown', onKeyDown);
     lastPointer = null;
     shownCursor = '';
     viewport.setCursor(null);

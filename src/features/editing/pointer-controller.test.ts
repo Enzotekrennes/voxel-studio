@@ -3,7 +3,8 @@
  * drive the active tool, a drag is one undoable command, the viewport is refreshed after
  * each change, the hover cursor follows the pointer, the active tool and the camera,
  * Alt + click picks a color, an editing lock refuses clicks and hides the cursor, the Box
- * tool spans a block previewed during the drag and created at the release, the Fill tool
+ * tool spans a block previewed during the drag and created at the release (Escape drops
+ * it), the Fill tool
  * recolors a region in one click, and symmetry mirrors edits, cursor and planes.
  */
 import { describe, expect, test, vi } from 'vitest';
@@ -561,6 +562,54 @@ describe('box', () => {
     expect(store.getState().strokeActive).toBe(false);
     expect(store.getState().boxPreview).toBeNull();
     expect(store.getState().canUndo).toBe(false);
+  });
+
+  test('Escape during a drag drops the box, and the rest of the drag creates nothing', () => {
+    const { store, scene, viewport, setCursor } = setup();
+    store.getState().setActiveTool('box');
+
+    pointer(viewport, 'pointerdown', 1, 1);
+    pointer(viewport, 'pointermove', 3, 2);
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+    document.dispatchEvent(escape);
+
+    expect(escape.defaultPrevented).toBe(true);
+    expect(store.getState().strokeActive).toBe(false);
+    expect(store.getState().boxPreview).toBeNull();
+    // Back to the hover cursor of a single cell.
+    expect(setCursor).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ size: expect.anything() as unknown }),
+    );
+
+    pointer(viewport, 'pointermove', 4, 4);
+    pointer(viewport, 'pointerup', 4, 4);
+    expect(scene.grid.voxelCount).toBe(1);
+    expect(store.getState().canUndo).toBe(false);
+  });
+
+  test('Escape leaves other gestures and an idle controller alone', () => {
+    const { store, scene, viewport } = setup();
+
+    const idle = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+    document.dispatchEvent(idle);
+    expect(idle.defaultPrevented).toBe(false);
+
+    pointer(viewport, 'pointerdown', 2, 2);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(store.getState().strokeActive).toBe(true);
+    pointer(viewport, 'pointerup', 2, 2);
+    expect(scene.grid.getColor(2, 0, 2)).toBe(9);
+  });
+
+  test('detaching stops listening to Escape', () => {
+    const { store, viewport, detach } = setup();
+    store.getState().setActiveTool('box');
+    detach();
+
+    pointer(viewport, 'pointerdown', 1, 1);
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+    document.dispatchEvent(escape);
+    expect(escape.defaultPrevented).toBe(false);
   });
 
   test('detaching during a drag drops the box', () => {

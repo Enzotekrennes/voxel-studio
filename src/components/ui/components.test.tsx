@@ -100,6 +100,26 @@ describe('ToolButton', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ajouter' }));
     expect(onSelect).not.toHaveBeenCalled();
   });
+
+  test('as a menu button, reports the menu instead of a pressed state and shows its badge', () => {
+    render(
+      <ToolButton
+        label="Symétrie : X, Z"
+        icon="symmetry"
+        pressed
+        badge="X Z"
+        popup={{ expanded: true, controls: 'axes' }}
+        onSelect={vi.fn()}
+      />,
+    );
+    const button = screen.getByRole('button', { name: 'Symétrie : X, Z' });
+    expect(button).not.toHaveAttribute('aria-pressed');
+    expect(button).toHaveAttribute('aria-haspopup', 'menu');
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    expect(button).toHaveAttribute('aria-controls', 'axes');
+    expect(button).toHaveAttribute('data-selected', 'true');
+    expect(button).toHaveTextContent('X Z');
+  });
 });
 
 /** Number field holding its own text, as a parent form would. */

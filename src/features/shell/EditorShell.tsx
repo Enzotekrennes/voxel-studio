@@ -5,7 +5,9 @@
  * edit was refused, and hosts the dialogs and messages. Exposes `EditorShell`.
  * Below 1024px of width, or without WebGL 2, a full-screen message replaces the editor.
  * File formats are not handled here: file actions plug in through props; the timeline
- * itself is given through the `timeline` prop. The shell only tells the storage feature
+ * itself is given through the `timeline` prop. While a box is dragged, the hint at the
+ * bottom of the viewport shows its dimensions, and says when it is too large to be
+ * created. The shell only tells the storage feature
  * about palette edits and reads from it whether the scene has unsaved changes.
  */
 import {
@@ -17,7 +19,7 @@ import {
   type ReactNode,
 } from 'react';
 
-import { ToastRegion, toast } from '../../components/ui';
+import { Icon, ToastRegion, toast } from '../../components/ui';
 import {
   attachEditingController,
   attachEditingShortcuts,
@@ -34,6 +36,7 @@ import {
   type FileActionId,
   type FileActions,
 } from './file-actions';
+import { boxLimitMessage, formatBoxSize } from './box-size-text';
 import { editLockMessage, reportEditRefused, reportNextStepResult } from './edit-lock';
 import { NewSceneDialog } from './NewSceneDialog';
 import { Notice } from './Notice';
@@ -110,6 +113,7 @@ function Editor({
   const session = useEditingStore((state) => state.session);
   const activeTool = useEditingStore((state) => state.activeTool);
   const editLock = useEditingStore((state) => state.editLock);
+  const boxPreview = useEditingStore((state) => state.boxPreview);
   const unsavedChanges = useUnsavedChanges();
   const [dialog, setDialog] = useState<OpenDialog>(null);
   const [pendingAction, setPendingAction] = useState<FileActionId | null>(null);
@@ -209,6 +213,7 @@ function Editor({
     editLock === null
       ? (TOOL_DESCRIPTIONS.find((tool) => tool.id === activeTool)?.hint ?? '')
       : editLockMessage(editLock);
+  const boxWarning = boxPreview === null ? null : boxLimitMessage(boxPreview);
 
   return (
     <div className="editor">
@@ -256,10 +261,34 @@ function Editor({
           )}
         </ViewportErrorBoundary>
         <p id="viewport-hint" className="viewport-hint">
-          <span>{toolHint}</span>
-          <span className="viewport-hint__secondary">
-            Clic droit glissé : tourner · Molette : zoom
-          </span>
+          {boxPreview === null ? (
+            <>
+              <span>{toolHint}</span>
+              <span className="viewport-hint__secondary">
+                Clic droit glissé : tourner · Molette : zoom
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="viewport-hint__size" data-testid="box-size">
+                {formatBoxSize(boxPreview.size)}
+              </span>
+              {boxWarning === null ? null : (
+                <span className="viewport-hint__warning">
+                  <Icon name="warning" />
+                  {boxWarning}
+                </span>
+              )}
+              <span className="viewport-hint__secondary">
+                {boxWarning === null
+                  ? 'Relâcher : créer · Échap : annuler'
+                  : 'Échap : annuler'}
+              </span>
+            </>
+          )}
+        </p>
+        <p className="visually-hidden" aria-live="polite">
+          {boxWarning}
         </p>
         <ToastRegion />
       </main>

@@ -1,7 +1,9 @@
 /**
  * Square toggle button of the tool column: icon only, pressed state for the selected
- * tool, name and shortcut in a tooltip on its right. Exposes `ToolButton`.
- * It does not decide which tool is selected; the parent passes `pressed`.
+ * tool, name and shortcut in a tooltip on its right, an optional badge under the icon,
+ * and an optional menu-button mode for a tool whose options open beside it (symmetry).
+ * Exposes `ToolButton`. It does not decide which tool is selected nor render the menu;
+ * the parent passes `pressed` and `popup`.
  */
 import { useId, type KeyboardEvent, type Ref } from 'react';
 
@@ -37,12 +39,29 @@ export interface ToolButtonProps {
   readonly onKeyDown?: (event: KeyboardEvent<HTMLButtonElement>) => void;
   /** Reference to the button, so that the parent can move the focus to it. */
   readonly ref?: Ref<HTMLButtonElement>;
+  /**
+   * Short text drawn under the icon, for example the active axes "X Z". Decorative: the
+   * same information must be in `label`, which is what assistive technologies read.
+   */
+  readonly badge?: string;
+  /**
+   * Makes the button open a menu instead of being a toggle: `aria-haspopup`,
+   * `aria-expanded` and `aria-controls` replace `aria-pressed`, and `pressed` only drives
+   * the selected look (some option of the menu is on).
+   */
+  readonly popup?: {
+    /** Whether the menu is open. */
+    readonly expanded: boolean;
+    /** Id of the menu element while it is open. */
+    readonly controls?: string;
+  };
 }
 
 /**
  * Renders a 40px tool button with its rest, hover, keyboard focus, pressed and selected
  * states. The selected tool shows a tinted fill, an accent icon and an accent bar on the
- * left, so selection never relies on color alone.
+ * left, so selection never relies on color alone. With a badge, the icon moves up to
+ * leave room for it.
  *
  * @param props - See {@link ToolButtonProps}.
  * @returns The button with its tooltip.
@@ -58,6 +77,8 @@ export function ToolButton({
   tabIndex,
   onKeyDown,
   ref,
+  badge,
+  popup,
 }: ToolButtonProps) {
   const tooltipId = useId();
   const tooltipText =
@@ -69,7 +90,11 @@ export function ToolButton({
         type="button"
         className="tool-button"
         aria-label={label}
-        aria-pressed={pressed}
+        aria-pressed={popup === undefined ? pressed : undefined}
+        aria-haspopup={popup === undefined ? undefined : 'menu'}
+        aria-expanded={popup?.expanded}
+        aria-controls={popup?.controls}
+        data-selected={pressed}
         aria-disabled={disabled || undefined}
         aria-describedby={tooltipId}
         aria-keyshortcuts={shortcut}
@@ -80,6 +105,11 @@ export function ToolButton({
         onKeyDown={onKeyDown}
       >
         <Icon name={icon} />
+        {badge === undefined ? null : (
+          <span className="tool-button__badge" aria-hidden="true">
+            {badge}
+          </span>
+        )}
       </button>
     </Tooltip>
   );

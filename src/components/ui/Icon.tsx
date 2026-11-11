@@ -47,6 +47,26 @@ const ICON_PATHS = {
     'M8.75 11.25 16.25 3.75a1.4 1.4 0 0 1 2 2l-7.5 7.5',
     'M7.75 10.5c-1.8-.3-3.5 1-3.75 2.75-.15 1.1-.55 2.1-1.25 2.95 2.2.6 4.9.15 6.1-1.55.8-1.15.55-2.85-1.1-4.15z',
   ],
+  // A block seen in perspective with its far corner marked: a box spanned by a drag.
+  box: [
+    'M3 7.25 7.25 3h9.75v9.75L12.75 17H3z',
+    'M3 7.25h9.75V17M12.75 7.25 17 3',
+    'M5.5 12.25h4.75',
+    'M7.875 9.875v4.75',
+  ],
+  // A bucket tipping paint onto a surface: recolors a whole region.
+  fill: [
+    'M4.25 8.75 9.5 3.5l6 6-5.25 5.25a1.5 1.5 0 0 1-2.12 0L4.25 10.87a1.5 1.5 0 0 1 0-2.12z',
+    'M4 9.5h11.25',
+    'M16.75 13.25c.8 1.1 1.25 1.95 1.25 2.55a1.25 1.25 0 0 1-2.5 0c0-.6.45-1.45 1.25-2.55z',
+  ],
+  // Two halves of a shape facing each other across a dashed mirror line.
+  symmetry: [
+    'M10 2.75v1.5M10 7.25v1.5M10 11.25v1.5M10 15.75v1.5',
+    'M7.5 5.5 3 14.5h4.5z',
+    'M12.5 5.5l4.5 9h-4.5z',
+  ],
+  check: ['M5 10.5 8.25 13.75 15 6.75'],
   toStart: [
     'M4.25 4.5v11',
     'M10.25 5.25 6.25 10l4 4.75z',

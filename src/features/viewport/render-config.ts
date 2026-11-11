@@ -110,9 +110,12 @@ export const CURSOR_OUTER_OUTLINE_SCALE = 1.08;
 
 /**
  * Opacity of the sheet of a mirror plane: a tint that shows where the plane cuts the
- * model without hiding the voxels behind it, even with the three planes on.
+ * model without hiding the voxels behind it, even with the three planes on. Checked on
+ * screen: at 0.12 the full-height sheet visibly shifted the color of the light table and
+ * of the voxels seen through it (pink cast with the X plane), which defeats judging
+ * colors; at 0.06 the sheet still reads as a surface and its border carries the position.
  */
-export const SYMMETRY_PLANE_OPACITY = 0.12;
+export const SYMMETRY_PLANE_OPACITY = 0.06;
 
 /** Opacity of the border of a mirror plane: marks its extent where the sheet is faint. */
 export const SYMMETRY_PLANE_EDGE_OPACITY = 0.6;

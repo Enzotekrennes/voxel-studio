@@ -89,6 +89,10 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
       { keys: 'A', action: 'Ajouter des voxels' },
       { keys: 'E', action: 'Supprimer des voxels' },
       { keys: 'P', action: 'Peindre des voxels' },
+      { keys: 'B', action: 'Boîte : glisser pour créer un pavé plein' },
+      { keys: 'R', action: 'Remplissage : repeindre une zone contiguë de même couleur' },
+      { keys: 'S', action: "Activer ou couper la symétrie sur l'axe X" },
+      { keys: 'Échap', action: 'Annuler la boîte en cours de glisser' },
     ],
   },
   {

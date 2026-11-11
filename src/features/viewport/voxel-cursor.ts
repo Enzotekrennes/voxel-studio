@@ -88,9 +88,14 @@ export const MAX_CURSOR_MIRRORS = 7;
 const UNIT_SIZE: Vec3 = Object.freeze({ x: 1, y: 1, z: 1 });
 
 // Drawn after the opaque voxels and the flat table layers (render orders 1 to 4 in
-// `stage.ts`), so the translucent preview blends over all of them and the outlines, which
-// ignore depth, are not painted over.
+// `stage.ts`), so the translucent preview blends over all of them.
 const RENDER_ORDER_CURSOR = 5;
+
+// The outlines come last, after the previews and the mirror planes (order 5), so nothing
+// is painted over them. They must also be drawn in the transparent pass: a line that
+// ignores depth writes no depth either, so in the opaque pass it was drawn before the
+// table layers, which then covered it wherever the cursor stood over the table.
+const RENDER_ORDER_CURSOR_OUTLINE = 6;
 
 /**
  * Builds the hover cursor.
@@ -114,12 +119,14 @@ export function createVoxelCursor(colors: SceneColors): VoxelCursor {
   const innerMaterial = new LineBasicMaterial({
     color: colors.cursorInner,
     depthTest: false,
+    transparent: true,
   });
   const innerOutline = new LineSegments(edges, innerMaterial);
 
   const outerMaterial = new LineBasicMaterial({
     color: colors.cursorOuter,
     depthTest: false,
+    transparent: true,
   });
   const outerOutline = new LineSegments(edges, outerMaterial);
 
@@ -138,7 +145,8 @@ export function createVoxelCursor(colors: SceneColors): VoxelCursor {
   const object = new Group();
   object.add(fill, innerOutline, outerOutline, ...mirrors);
   object.traverse((child) => {
-    child.renderOrder = RENDER_ORDER_CURSOR;
+    child.renderOrder =
+      child instanceof LineSegments ? RENDER_ORDER_CURSOR_OUTLINE : RENDER_ORDER_CURSOR;
   });
   object.visible = false;
 

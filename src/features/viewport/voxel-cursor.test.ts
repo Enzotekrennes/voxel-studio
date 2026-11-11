@@ -9,6 +9,7 @@ import {
   Mesh,
   type LineBasicMaterial,
   type MeshBasicMaterial,
+  type Object3D,
 } from 'three';
 import { expect, test } from 'vitest';
 
@@ -143,4 +144,26 @@ test('repeats the cursor on the mirror images and hides the ones not asked for',
 
   cursor.show({ cell: { x: 0, y: 0, z: 0 }, fill: null, outline: 'default' });
   expect(mirrors.every((mirror) => !mirror.visible)).toBe(true);
+});
+
+test('draws every outline after the table layers, the previews and the mirror planes', () => {
+  const cursor = createVoxelCursor(COLORS);
+  const outlines: Object3D[] = [];
+  const previews: Object3D[] = [];
+  cursor.object.traverse((child) => {
+    if (child instanceof LineSegments) outlines.push(child);
+    else if (child instanceof Mesh) previews.push(child);
+  });
+
+  expect(outlines).toHaveLength(2 * (1 + MAX_CURSOR_MIRRORS));
+  // Transparent pass: an outline that ignores depth writes none, so in the opaque pass
+  // the table, drawn later, would cover it.
+  for (const outline of outlines) {
+    expect(outline).toBeInstanceOf(LineSegments);
+    expect(((outline as LineSegments).material as LineBasicMaterial).transparent).toBe(
+      true,
+    );
+    expect(outline.renderOrder).toBeGreaterThan(5);
+  }
+  for (const preview of previews) expect(preview.renderOrder).toBe(5);
 });

@@ -221,6 +221,9 @@
   --size-swatch-gap: 1px;
   /* Side of the drawn icons: 20px grid, 1.5px stroke (see docs/design.md). */
   --size-icon: 20px;
+  /* Icon of a tool button that also shows a badge under it (active symmetry axes):
+     the 40px button then holds a 16px icon over a 12px line of text. */
+  --size-icon-small: 16px;
   /* Preview of the active color in the palette panel. */
   --size-swatch-preview: 40px;
   /* Width of one step block in the timeline. */
