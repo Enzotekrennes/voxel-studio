@@ -4,4 +4,9 @@ playwright-report
 test-results
 docs
 brief.md
-blender/.venv
+
+# Hidden folders, at any depth, belong to local tools (temporary working copies, editor
+# caches) and are not checked. The .github folder is part of the repository: it stays
+# checked.
+.*/
+!.github/

@@ -1,6 +1,7 @@
 /**
  * ESLint flat configuration: strict type-aware TypeScript rules, React hooks rules and
  * mandatory documentation blocks. Formatting is left to Prettier and is not linted here.
+ * Build output, test output and hidden folders are not linted.
  */
 import js from '@eslint/js';
 import jsdoc from 'eslint-plugin-jsdoc';
@@ -9,7 +10,17 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['dist', 'node_modules', 'playwright-report', 'test-results'] },
+  {
+    ignores: [
+      'dist',
+      'node_modules',
+      'playwright-report',
+      'test-results',
+      // Hidden folders, at any depth, belong to local tools (temporary working copies,
+      // editor caches) and never hold project sources.
+      '**/.*/',
+    ],
+  },
   js.configs.recommended,
   {
     files: ['**/*.{ts,tsx}'],

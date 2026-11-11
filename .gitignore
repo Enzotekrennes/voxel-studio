@@ -9,9 +9,7 @@ playwright-report/
 test-results/
 coverage/
 perf-results/
-
-# Local browser automation tool
-.playwright-mcp/
+tests/evidence/
 
 # Local environment
 .env
