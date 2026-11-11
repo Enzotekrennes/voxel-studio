@@ -1,8 +1,9 @@
 /**
  * End-to-end tests of the F3 scenarios on the production build, plus the storage part
  * of F10 and the `.glb` download: the scene comes back after a page reload (also when
- * the browser drops the write started while the page was left, and when it refuses
- * `localStorage`), a saved `.voxstudio` file opens identically in a blank browser
+ * the browser refuses `localStorage`), a change made right before a reload or the
+ * closing of the tab is kept even when the browser drops the IndexedDB writes of the
+ * page being left, a saved `.voxstudio` file opens identically in a blank browser
  * profile, a corrupted file is refused without touching the scene, the editor runs
  * without IndexedDB, and "Exporter" downloads a binary glTF file. Scenes are compared
  * through canvas screenshots.
@@ -105,13 +106,20 @@ test('reloading the page restores the scene with its voxels and its steps', asyn
   await expect(page.getByRole('banner')).toContainText('Modifications non enregistrées');
 });
 
-test('a change made right before a reload is kept when the browser drops its write', async ({
-  page,
-}) => {
-  // Regression: a browser does not finish every IndexedDB write of a page that goes away
-  // (Chromium aborts the one that still waits for its quota check), and the change was
-  // lost. Here every write is aborted from the moment the test says so, in the page that
-  // is about to be left only: whatever the timing, IndexedDB never gets the edits.
+/**
+ * Opens the editor in a page whose IndexedDB writes the browser will drop, then lays two
+ * voxels that IndexedDB never gets.
+ *
+ * A browser does not finish every IndexedDB write of a page that goes away: Chromium
+ * aborts the one whose commit still waits for its quota check, and a change made right
+ * before leaving used to be lost that way. Here the transactions of this page are
+ * aborted instead of committed from the moment its empty first scene is saved, so that,
+ * whatever the timing, the two voxels can only come back through the copy the
+ * application makes when the page is left.
+ *
+ * @param page - Page of the test, not loaded yet. Pages opened later are not affected.
+ */
+async function layTwoVoxelsIndexedDbNeverGets(page: Page): Promise<void> {
   await page.addInitScript(() => {
     const commit: unknown = Reflect.get(IDBTransaction.prototype, 'commit');
     IDBTransaction.prototype.commit = function dropOrCommit(this: IDBTransaction) {
@@ -121,24 +129,52 @@ test('a change made right before a reload is kept when the browser drops its wri
   });
   const canvas = await openEditor(page);
   const { center, away } = await viewportPoints(canvas);
-  // The empty first scene is saved: a reload that restored it would show no voxel.
+  // The empty first scene is saved: a page that restored it would show no voxel.
   await expect.poll(() => autosavedScene(page)).toEqual({ stepCount: 1, voxelCount: 0 });
   await page.evaluate(() => {
     Object.assign(window, { dropsWrites: true });
   });
-
   await clickAndLeave(page, center, away);
   await clickAndLeave(page, center, away);
-  await page.reload();
+}
 
+/**
+ * Checks that a page shows the two voxels laid before the previous one was left, then
+ * that it gives them to IndexedDB and removes the copy they came back through.
+ *
+ * @param page - Page loaded after the one the voxels were laid in.
+ */
+async function expectTwoVoxelsRestored(page: Page): Promise<void> {
   await expect(page.getByRole('contentinfo')).toContainText('Étape 1 / 1 · 2 voxels');
   await expect(page.getByRole('banner')).toContainText('Modifications non enregistrées');
-  // The page that restored the scene gives it to IndexedDB, then drops its copy.
   await expect.poll(() => autosavedScene(page)).toEqual({ stepCount: 1, voxelCount: 2 });
   await expect
     .poll(() => page.evaluate(() => localStorage.getItem('voxel-studio:exit-copy')))
     .toBeNull();
   await expect(page.getByRole('alert', { includeHidden: true })).toHaveCount(0);
+}
+
+test('a change made right before a reload is kept when the browser drops its write', async ({
+  page,
+}) => {
+  await layTwoVoxelsIndexedDbNeverGets(page);
+
+  await page.reload();
+
+  await expectTwoVoxelsRestored(page);
+});
+
+test('a change made right before the tab is closed is found again in a new tab', async ({
+  page,
+  context,
+}) => {
+  await layTwoVoxelsIndexedDbNeverGets(page);
+
+  await page.close();
+  const newTab = await context.newPage();
+  await openEditor(newTab);
+
+  await expectTwoVoxelsRestored(newTab);
 });
 
 test('the scene comes back after a reload when the browser refuses localStorage', async ({
