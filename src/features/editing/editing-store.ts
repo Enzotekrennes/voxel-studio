@@ -110,7 +110,9 @@ export interface EditingState {
    *
    * @param scene - Scene to edit. The store keeps this object; it does not copy it.
    * @remarks Replaces the previous session and its history; keeps the active tool, the
-   *   active color and the symmetry setting; increments `revision`.
+   *   active color and the symmetry setting; increments `revision`. A tool gesture in
+   *   progress on the previous scene is not carried over: `strokeActive` and `boxPreview`
+   *   are reset, and the pointer controller records nothing of it on the new scene.
    */
   openScene(scene: Scene): void;
 

@@ -5,7 +5,8 @@
  * it), the hover cursor
  * previews the next click with its mirror images, Alt + click picks a color, and the
  * viewport is refreshed after every change of the grid, undo and redo included. Nothing
- * is edited and no cursor is shown while the store has an editing lock.
+ * is edited and no cursor is shown while the store has an editing lock, and a gesture
+ * never reaches a scene opened after it started.
  * Exposes `attachEditingController` and the `EditingViewport` it drives. Tool rules live
  * in `tools.ts`, `box.ts` and `fill.ts`, mirroring in `symmetry.ts`, picking in `ray.ts`,
  * keyboard shortcuts in `shortcuts.ts`.
@@ -75,6 +76,8 @@ interface ActiveStroke {
   readonly stroke: ToolStroke;
   /** Pointer that makes the gesture. */
   readonly pointerId: number;
+  /** Scene the gesture started on, the one its command belongs to. */
+  readonly scene: Scene;
 }
 
 /** A drag of the Box tool in progress: nothing is written before the release. */
@@ -120,7 +123,10 @@ interface ActiveBox {
  * - Any change of the store revision (command, undo, redo) redraws the modified chunks.
  *
  * Nothing happens while the store has no session or its scene is not the one the
- * viewport draws. While the store has an editing lock, a press edits nothing, picks no
+ * viewport draws. A gesture whose scene is closed or replaced before its release is
+ * dropped: nothing is written to the scene that took its place and no command is
+ * recorded; the voxels a stroke had already laid stay in the scene it was drawn on.
+ * While the store has an editing lock, a press edits nothing, picks no
  * color (hidden voxels of later steps could be picked) and is reported through
  * `notifyEditRefused`, and no hover cursor is shown. The other mouse buttons are left to
  * the camera.
@@ -129,7 +135,8 @@ interface ActiveBox {
  * @param store - Editing store to read and to record commands in; the application store
  *   by default.
  * @returns A function that detaches the controller: listeners removed, cursor and mirror
- *   planes hidden. A stroke in progress is recorded first; a box in progress is dropped.
+ *   planes hidden. A stroke in progress is recorded first, when its scene is still the
+ *   one being edited; a box in progress is dropped.
  */
 export function attachEditingController(
   viewport: EditingViewport,
@@ -224,11 +231,16 @@ export function attachEditingController(
     store.getState().setBoxPreview(null);
   };
 
-  /** Ends the stroke in progress and records it as one command. */
-  const finishStroke = (stroke: ToolStroke): void => {
-    const command = stroke.finish();
+  /**
+   * Ends the stroke in progress and records it as one command, unless its scene was
+   * closed or replaced during the drag: the command belongs to the grid the stroke was
+   * drawn on, and executing it would write its cells into the scene now being edited.
+   * The stroke is then dropped, with nothing written to that scene nor recorded.
+   */
+  const finishStroke = ({ stroke, scene }: ActiveStroke): void => {
     releaseGesture();
-    store.getState().execute(command);
+    if (currentSession()?.scene !== scene) return;
+    store.getState().execute(stroke.finish());
   };
 
   /**
@@ -258,12 +270,13 @@ export function attachEditingController(
   /**
    * Ends the gesture in progress, if any.
    *
-   * @param commit - `false` drops a box instead of creating it. A stroke is always
-   *   recorded: its voxels are already written.
+   * @param commit - `false` drops a box instead of creating it. A stroke is recorded
+   *   either way, since its voxels are already written, as long as its scene is still
+   *   the one being edited (see `finishStroke`).
    */
   const finishGesture = (commit: boolean): void => {
     if (active === null) return;
-    if (active.kind === 'stroke') finishStroke(active.stroke);
+    if (active.kind === 'stroke') finishStroke(active);
     else if (commit) finishBox(active);
     else releaseGesture();
     refreshCursor();
@@ -329,7 +342,7 @@ export function attachEditingController(
       store.getState().setBoxPreview(planActiveBox(box));
     } else {
       const stroke = new ToolStroke(scene, activeTool, activeColor, symmetry);
-      beginGesture({ kind: 'stroke', stroke, pointerId });
+      beginGesture({ kind: 'stroke', stroke, pointerId, scene });
       applyStroke(stroke, event);
     }
     refreshCursor();

@@ -1,7 +1,9 @@
 /**
  * Tests of the pointer controller against a stand-in viewport seen from above: clicks
- * drive the active tool, a drag is one undoable command, the viewport is refreshed after
- * each change, the hover cursor follows the pointer, the active tool and the camera,
+ * drive the active tool, a drag is one undoable command (dropped, with nothing written to
+ * the new scene, when the scene is closed or replaced before its release), the viewport
+ * is refreshed after each change, the hover cursor follows the pointer, the active tool
+ * and the camera,
  * Alt + click picks a color, an editing lock refuses clicks and hides the cursor, the Box
  * tool spans a block previewed during the drag and created at the release (Escape drops
  * it; a block above the size limit creates nothing and is reported), the Fill tool
@@ -254,6 +256,113 @@ describe('drag', () => {
     expect(scene.grid.voxelCount).toBe(2);
     expect(store.getState().strokeActive).toBe(false);
     expect(store.getState().canUndo).toBe(true);
+  });
+});
+
+describe('scene replaced during a drag', () => {
+  /**
+   * Creates the scene that replaces the one of {@link setup} in the middle of a drag:
+   * same size, one voxel of color 3 at (8, 0, 8), where the first scene has its own.
+   *
+   * @returns The replacement scene, not opened yet.
+   */
+  function replacementScene(): Scene {
+    const replacement = createScene({ x: 16, y: 16, z: 16 });
+    replacement.grid.setVoxel(8, 0, 8, 3, 1);
+    return replacement;
+  }
+
+  test.each(['add', 'remove', 'paint'] as const)(
+    'openScene during a drag with %s leaves the new scene and its history untouched',
+    (tool) => {
+      const { store, viewport } = setup();
+      const replacement = replacementScene();
+      store.getState().setActiveTool(tool);
+
+      pointer(viewport, 'pointerdown', 8, 8);
+      store.getState().openScene(replacement);
+      pointer(viewport, 'pointermove', 9, 8);
+      pointer(viewport, 'pointerup', 9, 8);
+
+      expect(replacement.grid.voxelCount).toBe(1);
+      expect(replacement.grid.getVoxel(8, 0, 8)).toEqual({ color: 3, step: 1 });
+      expect(store.getState().canUndo).toBe(false);
+      expect(store.getState().strokeActive).toBe(false);
+    },
+  );
+
+  test('openScene during a mirrored drag writes no mirror voxel to the new scene either', () => {
+    const { store, viewport } = setup();
+    const replacement = replacementScene();
+    store.getState().setSymmetryAxis('x', true);
+
+    pointer(viewport, 'pointerdown', 2, 3);
+    pointer(viewport, 'pointermove', 3, 3);
+    store.getState().openScene(replacement);
+    pointer(viewport, 'pointerup', 3, 3);
+
+    expect(replacement.grid.voxelCount).toBe(1);
+    expect(replacement.grid.getColor(2, 0, 3)).toBe(0);
+    expect(replacement.grid.getColor(13, 0, 3)).toBe(0);
+    expect(store.getState().canUndo).toBe(false);
+  });
+
+  test('openScene on a smaller scene during a drag raises no error and writes nothing', () => {
+    const { store, viewport } = setup();
+    const smaller = createScene({ x: 4, y: 4, z: 4 });
+    const errors: unknown[] = [];
+    const onError = (event: ErrorEvent): void => {
+      errors.push(event.error);
+      event.preventDefault();
+    };
+    window.addEventListener('error', onError);
+
+    pointer(viewport, 'pointerdown', 1, 1);
+    pointer(viewport, 'pointermove', 12, 12);
+    store.getState().openScene(smaller);
+    pointer(viewport, 'pointerup', 12, 12);
+    window.removeEventListener('error', onError);
+
+    expect(errors).toEqual([]);
+    expect(smaller.grid.voxelCount).toBe(0);
+    expect(store.getState().canUndo).toBe(false);
+  });
+
+  test('detaching after openScene during a drag records nothing on the new scene', () => {
+    const { store, viewport, detach } = setup();
+    const replacement = replacementScene();
+
+    pointer(viewport, 'pointerdown', 1, 1);
+    pointer(viewport, 'pointermove', 2, 1);
+    store.getState().openScene(replacement);
+    detach();
+
+    expect(replacement.grid.voxelCount).toBe(1);
+    expect(store.getState().canUndo).toBe(false);
+    expect(store.getState().strokeActive).toBe(false);
+  });
+
+  test('closeScene during a drag drops it: the release records nothing', () => {
+    const { store, viewport } = setup();
+
+    pointer(viewport, 'pointerdown', 1, 1);
+    store.getState().closeScene();
+    pointer(viewport, 'pointerup', 1, 1);
+
+    expect(store.getState().canUndo).toBe(false);
+    expect(store.getState().strokeActive).toBe(false);
+  });
+
+  test('the same scene opened again during a drag still records the stroke', () => {
+    const { store, scene, viewport } = setup();
+
+    pointer(viewport, 'pointerdown', 1, 1);
+    store.getState().openScene(scene);
+    pointer(viewport, 'pointerup', 1, 1);
+
+    expect(scene.grid.voxelCount).toBe(2);
+    expect(store.getState().undo()).toBe(true);
+    expect(scene.grid.voxelCount).toBe(1);
   });
 });
 
