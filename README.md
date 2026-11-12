@@ -158,8 +158,9 @@ never runs on its own.
 2. In `Settings > Environments > github-pages`, restrict deployments to the `main` branch.
 3. In the `Actions` tab, pick "Deploy to GitHub Pages" and choose "Run workflow".
 
-The workflow lints, type-checks, runs the unit tests, builds the site for
-`/<repository>/` and publishes it. Every site of one GitHub account shares the same origin
+The workflow lints, type-checks, runs the unit tests, builds the editor for
+`/<repository>/` and the documentation site for `/<repository>/docs/`, then publishes
+both. The documentation is not cached for offline use. Every site of one GitHub account shares the same origin
 (`<account>.github.io`), so they share browser storage and the offline cache: keep the
 other sites of the account free of third-party scripts, or serve the editor from its own
 domain.
