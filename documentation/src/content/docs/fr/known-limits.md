@@ -64,6 +64,8 @@ L'éditeur est réglé pour rester fluide jusqu'à environ 200 000 voxels. Au-de
 
 ## Script Blender
 
+- Une étape de plus de 256 morceaux séparés reste un seul objet, avec un avertissement.
+- L'intérieur d'une forme creuse fermée compte comme un morceau à part.
 - La première image de l'animation est vide.
 - Il n'y a pas d'option pour enregistrer le fichier `.blend`.
 - Les menus de l'add-on dans l'interface graphique et les rendus avec Cycles n'ont pas
@@ -78,6 +80,18 @@ L'éditeur est réglé pour rester fluide jusqu'à environ 200 000 voxels. Au-de
 - Tous les sites d'un même compte GitHub partagent le stockage et le cache hors ligne de
   l'éditeur : voir
   [Une seule origine pour tous les sites d'un compte](/fr/deployment/#une-seule-origine-pour-tous-les-sites-dun-compte).
+
+## Documentation
+
+- Cette documentation n'est pas disponible hors ligne.
+- Sa page « page introuvable » ne sera sans doute pas servie par GitHub Pages sous
+  `docs/` ; ce n'est pas testé.
+- Elle n'est pas vérifiée sous Firefox ni en largeur de téléphone.
+
+## Tests
+
+- Quatre tests navigateur du premier affichage ont échoué une fois sur une machine
+  chargée, puis sont passés sans aucun changement ; la cause n'est pas diagnostiquée.
 
 ## Technique
 

@@ -4,7 +4,8 @@ description: Les vérifications du projet et comment les lancer - lint, types, t
 ---
 
 Le projet a quatre sortes de vérifications. Les trois premières prennent quelques
-secondes et sont celles que le workflow de déploiement lance avant de publier.
+secondes et sont celles que le workflow de déploiement lance sur l'éditeur avant de
+publier.
 
 | Vérification          | Commande                                        | Ce qu'elle couvre                                                          |
 | --------------------- | ----------------------------------------------- | -------------------------------------------------------------------------- |
@@ -135,3 +136,6 @@ pnpm check:translations
 
 La seconde commande vérifie que les pages anglaises et françaises correspondent : mêmes
 pages, mêmes titres de section dans le même ordre, mêmes blocs de code.
+
+Le workflow de déploiement lance les deux, après les vérifications de l'éditeur : si l'une
+échoue, rien n'est publié.

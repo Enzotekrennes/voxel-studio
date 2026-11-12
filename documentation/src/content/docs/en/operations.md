@@ -27,13 +27,15 @@ After an update, run the checks of [Tests](/en/testing/) before publishing.
 
 ## When something goes wrong
 
-| Symptom                                           | What to do                                                                                   |
-| ------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| The editor no longer starts on a saved scene      | Open the address with `?reset` at the end: the editor starts on an empty scene               |
-| An old version is still shown after a publication | Reload the page once, then click "Recharger" in the message "Nouvelle version disponible."   |
-| A file is refused when it is opened or imported   | Read the reason in the message; the current scene was not changed                            |
-| "Aperçu maquette" is disabled                     | Its tooltip gives the reason; the editing view and the PNG capture keep working              |
-| A doubt after a change of the code                | Run `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm e2e`, then the two Blender test suites |
+| Symptom                                           | What to do                                                                                                                                   |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| The editor no longer starts on a saved scene      | Open the address with `?reset` at the end: the editor starts on an empty scene                                                               |
+| An old version is still shown after a publication | Reload the page once, then click "Recharger" in the message "Nouvelle version disponible."                                                   |
+| A file is refused when it is opened or imported   | Read the reason in the message; the current scene was not changed                                                                            |
+| "Aperçu maquette" is disabled                     | Its tooltip gives the reason; the editing view and the PNG capture keep working                                                              |
+| The workflow stops at a step of the documentation | Run `pnpm check:translations` and `pnpm build` in `documentation/`, fix what they report, then run the workflow again; nothing was published |
+| The documentation does not open without a network | This is expected: only the editor works offline                                                                                              |
+| A doubt after a change of the code                | Run `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm e2e`, then the two Blender test suites                                                 |
 
 [Saving, offline use and privacy](/en/guides/saving-and-offline/) explains the messages of
 the automatic save.
@@ -48,6 +50,7 @@ the automatic save.
 | The `.glb` export                            | Regenerate the reference file of the Blender tests (below), and raise `GLB_FORMAT_VERSION` when a reader would break                 |
 | The `.voxstudio` format                      | It carries a version number: add a migration, do not change the format in place                                                      |
 | A resource loaded from another site          | It is blocked by the Content Security Policy: declare it in `src/lib/content-security-policy.ts`, knowingly                          |
+| The interface or the deployment workflow     | Reread the pages of `documentation/` that describe it, in English then in French, and run `pnpm check:translations`                  |
 | The name of the local database or of its key | Do not rename the database `voxel-studio` nor the key `voxel-studio:exit-copy`: the scenes already saved by users would not be found |
 
 ## Maintenance scripts
@@ -82,3 +85,6 @@ from the `documentation/` folder:
 ```bash
 pnpm docs:api
 ```
+
+That page is committed, and nothing checks that it is up to date. The TypeScript reference
+needs no command: every build of the documentation regenerates it.

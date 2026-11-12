@@ -29,13 +29,15 @@ publier.
 
 ## Quand quelque chose ne va pas
 
-| Symptôme                                                  | Quoi faire                                                                                                  |
-| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| L'éditeur ne démarre plus sur une scène sauvegardée       | Ouvrir l'adresse avec `?reset` à la fin : l'éditeur démarre sur une scène vide                              |
-| Une ancienne version reste affichée après une publication | Recharger la page une fois, puis cliquer sur « Recharger » dans le message « Nouvelle version disponible. » |
-| Un fichier est refusé à l'ouverture ou à l'import         | Lire la raison dans le message ; la scène en cours n'a pas été modifiée                                     |
-| « Aperçu maquette » est désactivé                         | Son infobulle donne la raison ; le mode édition et la capture PNG continuent de fonctionner                 |
-| Un doute après une modification du code                   | Lancer `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm e2e`, puis les deux suites de tests Blender        |
+| Symptôme                                                  | Quoi faire                                                                                                                                            |
+| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| L'éditeur ne démarre plus sur une scène sauvegardée       | Ouvrir l'adresse avec `?reset` à la fin : l'éditeur démarre sur une scène vide                                                                        |
+| Une ancienne version reste affichée après une publication | Recharger la page une fois, puis cliquer sur « Recharger » dans le message « Nouvelle version disponible. »                                           |
+| Un fichier est refusé à l'ouverture ou à l'import         | Lire la raison dans le message ; la scène en cours n'a pas été modifiée                                                                               |
+| « Aperçu maquette » est désactivé                         | Son infobulle donne la raison ; le mode édition et la capture PNG continuent de fonctionner                                                           |
+| Le workflow s'arrête à une étape de la documentation      | Lancer `pnpm check:translations` et `pnpm build` dans `documentation/`, corriger ce qu'ils signalent, puis relancer le workflow ; rien n'a été publié |
+| La documentation ne s'ouvre pas sans réseau               | C'est normal : seul l'éditeur fonctionne hors ligne                                                                                                   |
+| Un doute après une modification du code                   | Lancer `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm e2e`, puis les deux suites de tests Blender                                                  |
 
 [Sauvegarde, hors ligne et confidentialité](/fr/guides/saving-and-offline/) explique les
 messages de la sauvegarde automatique.
@@ -50,6 +52,7 @@ messages de la sauvegarde automatique.
 | L'export `.glb`                            | Régénérer le fichier de référence des tests Blender (ci-dessous), et augmenter `GLB_FORMAT_VERSION` si un lecteur ne pourrait plus lire le fichier         |
 | Le format `.voxstudio`                     | Il porte un numéro de version : ajouter une migration, ne pas modifier le format en place                                                                  |
 | Une ressource chargée depuis un autre site | Elle est bloquée par la politique de sécurité du contenu : la déclarer dans `src/lib/content-security-policy.ts`, en connaissance de cause                 |
+| L'interface ou le workflow de déploiement  | Relire les pages de `documentation/` qui les décrivent, en anglais puis en français, et lancer `pnpm check:translations`                                   |
 | Le nom de la base locale ou de sa clé      | Ne pas renommer la base `voxel-studio` ni la clé `voxel-studio:exit-copy` : les scènes déjà sauvegardées chez les utilisateurs ne seraient plus retrouvées |
 
 ## Scripts de maintenance
@@ -84,3 +87,6 @@ depuis le dossier `documentation/` :
 ```bash
 pnpm docs:api
 ```
+
+Cette page est commitée, et rien ne vérifie qu'elle est à jour. La référence TypeScript
+ne demande aucune commande : chaque build de la documentation la régénère.

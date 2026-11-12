@@ -58,6 +58,8 @@ The editor is tuned to stay fluid up to about 200,000 voxels. Beyond that:
 
 ## Blender script
 
+- A step of more than 256 separate pieces stays one object, with a warning.
+- The inside of a closed hollow shape counts as a separate piece.
 - The first frame of the animation is empty.
 - There is no option to save the `.blend` file.
 - The menus of the add-on in the graphical interface and renders with Cycles have not
@@ -71,6 +73,18 @@ The editor is tuned to stay fluid up to about 200,000 voxels. Beyond that:
 - Every site of one GitHub account shares the storage and the offline cache of the
   editor: see
   [One origin for every site of an account](/en/deployment/#one-origin-for-every-site-of-an-account).
+
+## Documentation
+
+- This documentation is not available offline.
+- Its "page not found" page will probably not be served by GitHub Pages under `docs/`;
+  this is not tested.
+- It is not verified in Firefox nor at phone width.
+
+## Tests
+
+- Four browser tests of the first display failed once on a busy machine, then passed
+  without any change; the cause is not diagnosed.
 
 ## Technical
 

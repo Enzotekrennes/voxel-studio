@@ -1,10 +1,11 @@
 ---
 title: Déploiement
-description: Publier l'éditeur comme site statique, sur GitHub Pages avec le workflow fourni ou sur n'importe quel hébergeur, avec le bon chemin de base.
+description: Publier l'éditeur et cette documentation comme sites statiques, sur GitHub Pages avec le workflow fourni ou sur n'importe quel hébergeur, avec les bons chemins de base.
 ---
 
 L'éditeur est un site statique : tout hébergeur qui sert le contenu de `dist/` convient.
-Il n'y a ni serveur à faire tourner ni secret à configurer.
+Il n'y a ni serveur à faire tourner ni secret à configurer. Le workflow fourni publie
+cette documentation avec lui, sous `docs/`.
 
 ## Chemin de base
 
@@ -30,7 +31,9 @@ commence par `/`.
 ## GitHub Pages
 
 Le dépôt contient un workflow, `.github/workflows/deploy-pages.yml`, nommé « Deploy to
-GitHub Pages ». Il ne se lance jamais seul : un push ne déploie rien.
+GitHub Pages ». Il construit l'éditeur et cette documentation et publie les deux comme un
+seul site : l'éditeur à `/<repository>/`, la documentation à `/<repository>/docs/`. Il ne
+se lance jamais seul : un push ne déploie rien.
 
 ### Première publication
 
@@ -40,23 +43,41 @@ GitHub Pages ». Il ne se lance jamais seul : un push ne déploie rien.
 3. Dans l'onglet `Actions`, choisissez « Deploy to GitHub Pages » puis « Run workflow ».
 4. Ouvrez l'éditeur publié, construisez quelque chose, puis rechargez la page réseau
    coupé : l'éditeur doit s'ouvrir sur votre scène.
+5. Réseau rétabli, ouvrez `/<repository>/docs/` : la documentation doit s'ouvrir en
+   anglais, et son menu de langue doit mener aux pages françaises.
 
 ### Ce que fait le workflow
 
-| Étape                  | Commande ou action                                       |
-| ---------------------- | -------------------------------------------------------- |
-| Installation           | `pnpm install --frozen-lockfile`, avec Node.js 24.14.1   |
-| Lint                   | `pnpm lint`                                              |
-| Vérification des types | `pnpm typecheck`                                         |
-| Tests unitaires        | `pnpm test`                                              |
-| Build                  | `pnpm build` avec `BASE_PATH` réglé sur `/<repository>/` |
-| Publication            | Envoie `dist/` et le déploie sur GitHub Pages            |
+| Étape                            | Où               | Commande ou action                                                                |
+| -------------------------------- | ---------------- | --------------------------------------------------------------------------------- |
+| Installation                     | Racine           | `pnpm install --frozen-lockfile`, avec Node.js 24.14.1                            |
+| Lint                             | Racine           | `pnpm lint`                                                                       |
+| Vérification des types           | Racine           | `pnpm typecheck`                                                                  |
+| Tests unitaires                  | Racine           | `pnpm test`                                                                       |
+| Build de l'éditeur               | Racine           | `pnpm build` avec `BASE_PATH` réglé sur `/<repository>/`                          |
+| Installation de la documentation | `documentation/` | `pnpm install --frozen-lockfile`                                                  |
+| Vérification des traductions     | `documentation/` | `pnpm check:translations`                                                         |
+| Build de la documentation        | `documentation/` | `pnpm build` avec `DOCS_BASE_PATH`, `DOCS_SITE_URL` et `DOCS_REPOSITORY_URL`      |
+| Ajout de la documentation        | Racine           | Copie `documentation/dist` vers `dist/docs`                                       |
+| Publication                      | Racine           | Envoie `dist/`, éditeur et documentation ensemble, et le déploie sur GitHub Pages |
 
-Une vérification en échec arrête le workflow avant toute publication. Le workflow n'a
+Une étape en échec arrête le workflow avant toute publication. Cela vaut pour la
+documentation : une page française qui ne correspond plus à sa source anglaise, ou un
+lien cassé entre deux pages, bloque aussi la publication de l'éditeur. Le workflow n'a
 besoin d'aucun secret : il utilise le jeton temporaire fourni par GitHub Actions.
 
-Avec un domaine personnalisé, le site est servi à la racine : réglez `BASE_PATH` sur `/`
-dans le workflow.
+Les trois variables de la documentation viennent du dépôt dans lequel tourne le
+workflow :
+
+| Variable              | Valeur dans le workflow       |
+| --------------------- | ----------------------------- |
+| `DOCS_BASE_PATH`      | `/<repository>/docs/`         |
+| `DOCS_SITE_URL`       | `https://<account>.github.io` |
+| `DOCS_REPOSITORY_URL` | L'adresse du dépôt sur GitHub |
+
+Avec un domaine personnalisé, le site est servi à la racine, et trois valeurs changent
+dans le workflow : réglez `BASE_PATH` sur `/`, `DOCS_BASE_PATH` sur `/docs/` et
+`DOCS_SITE_URL` sur l'adresse de ce domaine.
 
 ### Après une publication
 
@@ -96,15 +117,21 @@ en connaissance de cause.
 
 ## Ce site de documentation
 
-La documentation est un second site statique, construit depuis `documentation/`. Elle a
-son propre chemin de base, donné par `DOCS_BASE_PATH`. Pour la servir sous l'éditeur, à
-`/<repository>/docs/` :
+La documentation est un second site statique, construit depuis `documentation/`, avec
+son propre chemin de base, donné par `DOCS_BASE_PATH`. Sur GitHub Pages, il n'y a rien à
+faire à la main : le workflow la construit et la publie à `/<repository>/docs/`, à côté
+de l'éditeur.
+
+Pour la construire vous-même pour la même adresse, pour un autre hébergeur ou pour
+vérifier une modification, lancez ceci depuis `documentation/` :
 
 ```bash
 DOCS_BASE_PATH=/voxel-studio/docs/ pnpm build
 ```
 
-Lancez la commande depuis `documentation/`, puis publiez le contenu de
-`documentation/dist/` à cette adresse. Le service worker de l'éditeur ne met en cache que
-les fichiers de l'éditeur et laisse toute autre adresse au réseau : la documentation se
-lit donc toujours en ligne. La documentation ne charge aucun script tiers.
+Le site est écrit dans `documentation/dist/`. Sur un autre hébergeur, publiez ce dossier
+à l'adresse que désigne le chemin de base.
+
+La documentation n'est pas disponible hors ligne. Le service worker de l'éditeur ne met
+en cache que les fichiers de l'éditeur et laisse toute autre adresse au réseau, pages
+sous `docs/` comprises. La documentation ne charge aucun script tiers.

@@ -101,7 +101,7 @@ grows from its own center.
   are separate pieces only when there is a gap between them.
 - Only the faces that the file holds count. The editor does not write the faces hidden by
   an earlier step, so a column that goes through an earlier floor is two pieces, one
-  above and one below.
+  above and one below; so are the outside and the inside of a closed hollow shape.
 - All the pieces of a step start and end on the same frames. The number and the order of
   the steps, the length of the animation and `VS_Target` do not depend on the pieces.
 - A step of a single piece keeps the plain name `step_0006`.

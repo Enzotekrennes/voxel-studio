@@ -1,10 +1,11 @@
 ---
 title: Deployment
-description: Publish the editor as a static site, on GitHub Pages with the provided workflow or on any host, with the right base path.
+description: Publish the editor and this documentation as static sites, on GitHub Pages with the provided workflow or on any host, with the right base paths.
 ---
 
 The editor is a static site: any host that serves the content of `dist/` works. There is
-no server to run and no secret to configure.
+no server to run and no secret to configure. The provided workflow publishes this
+documentation with it, under `docs/`.
 
 ## Base path
 
@@ -29,7 +30,9 @@ set it in a `.env` file instead: the shell rewrites a variable that starts with 
 ## GitHub Pages
 
 The repository carries a workflow, `.github/workflows/deploy-pages.yml`, named "Deploy to
-GitHub Pages". It never runs on its own: a push deploys nothing.
+GitHub Pages". It builds the editor and this documentation and publishes both as one
+site: the editor at `/<repository>/`, the documentation at `/<repository>/docs/`. It
+never runs on its own: a push deploys nothing.
 
 ### First publication
 
@@ -39,23 +42,40 @@ GitHub Pages". It never runs on its own: a push deploys nothing.
 3. In the `Actions` tab, pick "Deploy to GitHub Pages" and choose "Run workflow".
 4. Open the published editor, build something, then reload the page with the network
    cut: the editor must open on your scene.
+5. With the network back, open `/<repository>/docs/`: the documentation must open in
+   English, and its language menu must lead to the French pages.
 
 ### What the workflow does
 
-| Step        | Command or action                                      |
-| ----------- | ------------------------------------------------------ |
-| Install     | `pnpm install --frozen-lockfile`, with Node.js 24.14.1 |
-| Lint        | `pnpm lint`                                            |
-| Check types | `pnpm typecheck`                                       |
-| Unit tests  | `pnpm test`                                            |
-| Build       | `pnpm build` with `BASE_PATH` set to `/<repository>/`  |
-| Publish     | Uploads `dist/` and deploys it to GitHub Pages         |
+| Step                      | Where            | Command or action                                                                  |
+| ------------------------- | ---------------- | ---------------------------------------------------------------------------------- |
+| Install                   | Root             | `pnpm install --frozen-lockfile`, with Node.js 24.14.1                             |
+| Lint                      | Root             | `pnpm lint`                                                                        |
+| Check types               | Root             | `pnpm typecheck`                                                                   |
+| Unit tests                | Root             | `pnpm test`                                                                        |
+| Build the editor          | Root             | `pnpm build` with `BASE_PATH` set to `/<repository>/`                              |
+| Install the documentation | `documentation/` | `pnpm install --frozen-lockfile`                                                   |
+| Check the translations    | `documentation/` | `pnpm check:translations`                                                          |
+| Build the documentation   | `documentation/` | `pnpm build` with `DOCS_BASE_PATH`, `DOCS_SITE_URL` and `DOCS_REPOSITORY_URL`      |
+| Add the documentation     | Root             | Copies `documentation/dist` to `dist/docs`                                         |
+| Publish                   | Root             | Uploads `dist/`, editor and documentation together, and deploys it to GitHub Pages |
 
-A failing check stops the workflow before anything is published. The workflow needs no
-secret: it uses the temporary token that GitHub Actions provides.
+A failing step stops the workflow before anything is published. That includes the
+documentation: a French page that no longer matches its English source, or a broken link
+between two pages, blocks the publication of the editor too. The workflow needs no secret:
+it uses the temporary token that GitHub Actions provides.
 
-With a custom domain, the site is served at the root: set `BASE_PATH` to `/` in the
-workflow.
+The three variables of the documentation come from the repository the workflow runs in:
+
+| Variable              | Value in the workflow                   |
+| --------------------- | --------------------------------------- |
+| `DOCS_BASE_PATH`      | `/<repository>/docs/`                   |
+| `DOCS_SITE_URL`       | `https://<account>.github.io`           |
+| `DOCS_REPOSITORY_URL` | The address of the repository on GitHub |
+
+With a custom domain, the site is served at the root, and three values change in the
+workflow: set `BASE_PATH` to `/`, `DOCS_BASE_PATH` to `/docs/` and `DOCS_SITE_URL` to the
+address of that domain.
 
 ### After a publication
 
@@ -92,15 +112,20 @@ Security Policy. Declare it in `src/lib/content-security-policy.ts`, knowingly.
 
 ## This documentation site
 
-The documentation is a second static site, built from `documentation/`. It has its own
-base path, given by `DOCS_BASE_PATH`. To serve it under the editor, at
-`/<repository>/docs/`:
+The documentation is a second static site, built from `documentation/`, with its own
+base path, given by `DOCS_BASE_PATH`. On GitHub Pages there is nothing to do by hand: the
+workflow builds it and publishes it at `/<repository>/docs/`, next to the editor.
+
+To build it yourself for the same address, for another host or to check a change, run
+this from `documentation/`:
 
 ```bash
 DOCS_BASE_PATH=/voxel-studio/docs/ pnpm build
 ```
 
-Run the command from `documentation/`, then publish the content of `documentation/dist/`
-at that address. The service worker of the editor only caches the files of the editor and
-leaves every other address to the network, so the documentation is always read online.
-The documentation loads no third-party script.
+The site is written to `documentation/dist/`. On another host, publish that folder at the
+address the base path names.
+
+The documentation is not available offline. The service worker of the editor only caches
+the files of the editor and leaves every other address to the network, the pages under
+`docs/` included. The documentation loads no third-party script.

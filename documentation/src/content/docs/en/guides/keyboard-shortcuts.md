@@ -9,8 +9,8 @@ as the dialog writes them, in French.
 
 - Letters work in upper and lower case.
 - On macOS, Command replaces Ctrl.
-- Keys are ignored while you type in a text field, except `Ctrl+O`, `Ctrl+S` and
-  `Ctrl+Alt+N`.
+- Keys are ignored while you type in a text field, except the three shortcuts of the
+  "Fichier" group.
 - "3D view" and "timeline" mean that this part of the editor must have the keyboard
   focus.
 
@@ -26,13 +26,20 @@ as the dialog writes them, in French.
 | `S`   | S             | Turn the symmetry on the X axis on or off            |
 | `Esc` | Échap         | Cancel the box being dragged                         |
 
+## File ("Fichier")
+
+| Keys         | In the dialog | Action                                             |
+| ------------ | ------------- | -------------------------------------------------- |
+| `Ctrl+Alt+N` | Ctrl+Alt+N    | Nouvelle scène: open the dialog of a new scene     |
+| `Ctrl+O`     | Ctrl+O        | Ouvrir: open a `.voxstudio` file                   |
+| `Ctrl+S`     | Ctrl+S        | Enregistrer: save the scene in a `.voxstudio` file |
+
 ## Editing ("Édition")
 
 | Keys                       | In the dialog        | Action          |
 | -------------------------- | -------------------- | --------------- |
 | `Ctrl+Z`                   | Ctrl+Z               | Annuler (undo)  |
 | `Ctrl+Y` or `Ctrl+Shift+Z` | Ctrl+Y ou Ctrl+Maj+Z | Rétablir (redo) |
-| `Ctrl+Alt+N`               | Ctrl+Alt+N           | Nouvelle scène  |
 
 ## 3D view ("Vue 3D")
 
@@ -61,15 +68,6 @@ as the dialog writes them, in French.
 | Keys | In the dialog | Action             |
 | ---- | ------------- | ------------------ |
 | `?`  | ?             | Show the shortcuts |
-
-## Files
-
-These two shortcuts are not in the dialog; they are shown in the tooltip of their button.
-
-| Keys     | Action                                             |
-| -------- | -------------------------------------------------- |
-| `Ctrl+O` | Ouvrir: open a `.voxstudio` project file           |
-| `Ctrl+S` | Enregistrer: save the scene as a `.voxstudio` file |
 
 ## Moving with the keyboard
 

@@ -9,8 +9,8 @@ les mêmes titres. La deuxième colonne donne les touches telles que le dialogue
 
 - Les lettres fonctionnent en majuscules comme en minuscules.
 - Sous macOS, Commande remplace Ctrl.
-- Les touches sont ignorées pendant la saisie dans un champ de texte, sauf `Ctrl+O`,
-  `Ctrl+S` et `Ctrl+Alt+N`.
+- Les touches sont ignorées pendant la saisie dans un champ de texte, sauf les trois
+  raccourcis du groupe « Fichier ».
 - « vue 3D » et « frise » signifient que cette partie de l'éditeur doit avoir le focus
   clavier.
 
@@ -26,13 +26,20 @@ les mêmes titres. La deuxième colonne donne les touches telles que le dialogue
 | `S`     | S                | Activer ou couper la symétrie sur l'axe X                 |
 | `Échap` | Échap            | Annuler la boîte en cours de glisser                      |
 
+## Fichier
+
+| Touches      | Dans le dialogue | Action                                                          |
+| ------------ | ---------------- | --------------------------------------------------------------- |
+| `Ctrl+Alt+N` | Ctrl+Alt+N       | Nouvelle scène : ouvrir le dialogue d'une nouvelle scène        |
+| `Ctrl+O`     | Ctrl+O           | Ouvrir : ouvrir un fichier `.voxstudio`                         |
+| `Ctrl+S`     | Ctrl+S           | Enregistrer : enregistrer la scène dans un fichier `.voxstudio` |
+
 ## Édition
 
-| Touches                  | Dans le dialogue     | Action         |
-| ------------------------ | -------------------- | -------------- |
-| `Ctrl+Z`                 | Ctrl+Z               | Annuler        |
-| `Ctrl+Y` ou `Ctrl+Maj+Z` | Ctrl+Y ou Ctrl+Maj+Z | Rétablir       |
-| `Ctrl+Alt+N`             | Ctrl+Alt+N           | Nouvelle scène |
+| Touches                  | Dans le dialogue     | Action   |
+| ------------------------ | -------------------- | -------- |
+| `Ctrl+Z`                 | Ctrl+Z               | Annuler  |
+| `Ctrl+Y` ou `Ctrl+Maj+Z` | Ctrl+Y ou Ctrl+Maj+Z | Rétablir |
 
 ## Vue 3D
 
@@ -61,16 +68,6 @@ les mêmes titres. La deuxième colonne donne les touches telles que le dialogue
 | Touches | Dans le dialogue | Action                  |
 | ------- | ---------------- | ----------------------- |
 | `?`     | ?                | Afficher les raccourcis |
-
-## Fichiers
-
-Ces deux raccourcis ne figurent pas dans le dialogue ; ils sont affichés dans l'infobulle
-de leur bouton.
-
-| Touches  | Action                                             |
-| -------- | -------------------------------------------------- |
-| `Ctrl+O` | Ouvrir : ouvrir un fichier projet `.voxstudio`     |
-| `Ctrl+S` | Enregistrer : enregistrer la scène en `.voxstudio` |
 
 ## Se déplacer au clavier
 

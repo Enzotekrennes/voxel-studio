@@ -106,7 +106,8 @@ objet par morceau, et chaque morceau grandit depuis son propre centre.
   elles.
 - Seules comptent les faces que contient le fichier. L'éditeur n'écrit pas les faces
   cachées par une étape antérieure : une colonne qui traverse un plancher antérieur fait
-  donc deux morceaux, un au-dessus et un en dessous.
+  donc deux morceaux, un au-dessus et un en dessous ; il en va de même de l'extérieur et
+  de l'intérieur d'une forme creuse fermée.
 - Tous les morceaux d'une étape commencent et finissent aux mêmes images. Le nombre et
   l'ordre des étapes, la durée de l'animation et `VS_Target` ne dépendent pas des
   morceaux.

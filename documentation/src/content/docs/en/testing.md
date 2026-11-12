@@ -4,7 +4,7 @@ description: The checks of the project and how to run them - lint, types, unit t
 ---
 
 The project has four kinds of checks. The first three run in seconds and are the ones the
-deployment workflow runs before it publishes.
+deployment workflow runs on the editor before it publishes.
 
 | Check           | Command                                         | What it covers                                                    |
 | --------------- | ----------------------------------------------- | ----------------------------------------------------------------- |
@@ -133,3 +133,6 @@ pnpm check:translations
 
 The second command checks that the English and French pages match: same pages, same
 headings in the same order, same code blocks.
+
+The deployment workflow runs both, after the checks of the editor: if one fails, nothing
+is published.
