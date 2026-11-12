@@ -1,9 +1,10 @@
 /**
  * Unit tests of the shell shortcuts: which key presses they recognize, how the window
- * listener runs them, and what the shortcut help lists for the 3D view.
+ * listener runs them, and what the shortcut help lists for the files and the 3D view.
  */
 import { describe, expect, test, vi } from 'vitest';
 
+import { FILE_ACTION_DESCRIPTIONS } from './file-actions';
 import {
   SHORTCUT_GROUPS,
   attachShellShortcuts,
@@ -21,6 +22,22 @@ function press(key: string, modifiers: Partial<ShellKeyPress> = {}): ShellKeyPre
     altKey: false,
     ...modifiers,
   };
+}
+
+/**
+ * The key press a line of the help describes.
+ *
+ * @param keys - Keys as the help writes them: modifiers among "Ctrl", "Alt" and "Maj",
+ *   then one key, joined by "+" ("Ctrl+Alt+N", "?").
+ * @returns The press of that key, in lower case, with those modifiers.
+ */
+function pressOf(keys: string): ShellKeyPress {
+  const parts = keys.split('+');
+  return press((parts.at(-1) ?? '').toLowerCase(), {
+    ctrlKey: parts.includes('Ctrl'),
+    altKey: parts.includes('Alt'),
+    shiftKey: parts.includes('Maj'),
+  });
 }
 
 describe('matchShellShortcut', () => {
@@ -90,6 +107,35 @@ describe('attachShellShortcuts', () => {
 });
 
 describe('SHORTCUT_GROUPS', () => {
+  test('lists new scene, open and save under "Fichier", in the words of the interface', () => {
+    const file = SHORTCUT_GROUPS.find((group) => group.title === 'Fichier');
+
+    expect(file?.entries).toEqual([
+      { keys: 'Ctrl+Alt+N', action: 'Nouvelle scène' },
+      { keys: 'Ctrl+O', action: 'Ouvrir un fichier .voxstudio' },
+      { keys: 'Ctrl+S', action: 'Enregistrer la scène dans un fichier .voxstudio' },
+    ]);
+  });
+
+  test('lists every shortcut the shell runs, with keys that do trigger it', () => {
+    const triggered = (title: string): unknown =>
+      SHORTCUT_GROUPS.find((group) => group.title === title)?.entries.map((entry) =>
+        matchShellShortcut(pressOf(entry.keys)),
+      );
+
+    expect(triggered('Fichier')).toEqual(['newScene', 'open', 'save']);
+    expect(triggered('Aide')).toEqual(['help']);
+  });
+
+  test('writes the open and save keys as the tooltips of their buttons do', () => {
+    const keys = SHORTCUT_GROUPS.flatMap((group) =>
+      group.entries.map((entry) => entry.keys),
+    );
+
+    expect(keys).toContain(FILE_ACTION_DESCRIPTIONS.open.shortcut);
+    expect(keys).toContain(FILE_ACTION_DESCRIPTIONS.save.shortcut);
+  });
+
   test('lists the color picker and the keyboard camera with the 3D view', () => {
     const view = SHORTCUT_GROUPS.find((group) => group.title === 'Vue 3D');
 

@@ -100,11 +100,18 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
     ],
   },
   {
+    title: 'Fichier',
+    entries: [
+      { keys: 'Ctrl+Alt+N', action: 'Nouvelle scène' },
+      { keys: 'Ctrl+O', action: 'Ouvrir un fichier .voxstudio' },
+      { keys: 'Ctrl+S', action: 'Enregistrer la scène dans un fichier .voxstudio' },
+    ],
+  },
+  {
     title: 'Édition',
     entries: [
       { keys: 'Ctrl+Z', action: 'Annuler' },
       { keys: 'Ctrl+Y ou Ctrl+Maj+Z', action: 'Rétablir' },
-      { keys: 'Ctrl+Alt+N', action: 'Nouvelle scène' },
     ],
   },
   {
