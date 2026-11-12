@@ -1,5 +1,7 @@
-# Publishes the editor on GitHub Pages: checks the code (lint, types, unit tests), builds
-# the static site for the address of a project site, "/<repository>/", then deploys it.
+# Publishes the editor and its documentation on GitHub Pages: checks the code (lint,
+# types, unit tests), builds the editor for the address of a project site,
+# "/<repository>/", and the documentation site for "/<repository>/docs/", then deploys
+# both as one site.
 #
 # Started by hand only (Actions tab, "Run workflow"): a push never deploys anything.
 # Before the first run, set Settings > Pages > Source to "GitHub Actions" in the
@@ -64,11 +66,39 @@ jobs:
           # domain, the site is served at the root instead: set "/" here.
           BASE_PATH: /${{ github.event.repository.name }}/
 
-      # Documentation site, to add later: build it here with its own base path,
-      # "/<repository>/docs/", and copy its output to dist/docs/ before the upload.
-      # The service worker of the editor caches the files of the editor build only and
-      # leaves every other address to the network, so the documentation needs no
+      # The documentation is a project of its own in documentation/, with its own
+      # lockfile. It comes after the build of the editor, which empties dist/: its pages
+      # can only be added to that folder afterwards. Its TypeScript reference is
+      # generated from src/, with the dependencies of the editor installed above.
+      - name: Install the dependencies of the documentation
+        working-directory: documentation
+        run: pnpm install --frozen-lockfile
+
+      # A French page that no longer matches its English source is not published.
+      - name: Check the translations of the documentation
+        working-directory: documentation
+        run: pnpm check:translations
+
+      - name: Build the documentation
+        working-directory: documentation
+        run: pnpm build
+        env:
+          # Served in the "docs" folder of the project site, next to the editor. The
+          # build validates the value, and stops on a broken link between pages.
+          DOCS_BASE_PATH: /${{ github.event.repository.name }}/docs/
+          # Origin of a project site, for the sitemap and the canonical address of each
+          # page. With a custom domain, set that domain here and "/docs/" above.
+          DOCS_SITE_URL: https://${{ github.repository_owner }}.github.io
+          # Adds the link to the repository in the header and links the reference to
+          # the source files.
+          DOCS_REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
+
+      # One upload publishes both. The service worker of the editor caches the files
+      # of the editor build only, listed before this copy, and has no fallback page: it
+      # leaves every address under docs/ to the network, so the documentation needs no
       # change there.
+      - name: Add the documentation to the site
+        run: cp -r documentation/dist dist/docs
 
       - name: Upload the site
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0

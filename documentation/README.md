@@ -30,6 +30,10 @@ None is required. `.env.example` describes them; copy it to `.env` to change a v
 | `DOCS_SITE_URL`       | not set | To fill in: origin of the published site. Enables the sitemap and canonical addresses.                             |
 | `DOCS_REPOSITORY_URL` | not set | To fill in: address of the source repository. Adds a link in the header and source links in the reference.         |
 
+The deployment workflow (`../.github/workflows/deploy-pages.yml`) sets the three of them
+from the repository it runs in, builds the site and publishes it under `docs/`, next to
+the editor.
+
 ## Layout
 
 ```text

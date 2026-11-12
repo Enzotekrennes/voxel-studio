@@ -1046,8 +1046,43 @@ test('F10.11 the deployment workflow runs by hand only, with minimal permissions
   expect(code).not.toMatch(
     /git push|npm publish|pnpm publish|gh release|curl |wget |scp |rsync |vercel|netlify|surge/i,
   );
-  // The build uses the name of the repository as base path, in the shape the build wants.
-  expect(code).toContain('BASE_PATH: /${{ github.event.repository.name }}/');
+  // The editor is built for the name of the repository as base path, in the shape the
+  // build wants, and the documentation for the "docs" folder under it. The addresses of
+  // the site and of the repository come from the run itself, never from a value written
+  // by hand. No other variable is given to a step.
+  const variables = [...code.matchAll(/^\s+([A-Z][A-Z_]*): (.*)$/gm)].map(
+    (match) => `${match[1] ?? ''}: ${match[2] ?? ''}`,
+  );
+  expect(variables).toEqual([
+    'BASE_PATH: /${{ github.event.repository.name }}/',
+    'DOCS_BASE_PATH: /${{ github.event.repository.name }}/docs/',
+    'DOCS_SITE_URL: https://${{ github.repository_owner }}.github.io',
+    'DOCS_REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}',
+  ]);
+  // The documentation is installed from its own frozen lockfile, checked and built after
+  // the editor, whose build empties dist/, then copied under dist/docs/ before the single
+  // upload: what is deployed holds both, and nothing runs after the copy but Pages.
+  const steps = code
+    .split(/^\s+- name: /m)
+    .slice(1)
+    .map((step) => {
+      const command =
+        /^\s+run: (.*)$/m.exec(step)?.[1] ??
+        /^\s+uses: ([^@\s]+)@/m.exec(step)?.[1] ??
+        '';
+      const directory = /^\s+working-directory: (.*)$/m.exec(step)?.[1];
+      return directory === undefined ? command : `${directory}: ${command}`;
+    });
+  const editorBuild = steps.indexOf('pnpm build');
+  expect(editorBuild).toBeGreaterThan(-1);
+  expect(steps.slice(editorBuild + 1)).toEqual([
+    'documentation: pnpm install --frozen-lockfile',
+    'documentation: pnpm check:translations',
+    'documentation: pnpm build',
+    'cp -r documentation/dist dist/docs',
+    'actions/upload-pages-artifact',
+    'actions/deploy-pages',
+  ]);
   expect(code).toMatch(/environment:\s*\n\s+name: github-pages/);
   // Structure: tabs are not valid YAML, and two jobs, build then deploy.
   expect(text).not.toContain('\t');
