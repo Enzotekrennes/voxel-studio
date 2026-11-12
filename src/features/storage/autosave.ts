@@ -77,8 +77,11 @@ export const SAVE_TOO_HEAVY_MESSAGE = `La dernière scène sauvegardée dans le 
  */
 const MAX_SAVED_AT = Number.MAX_SAFE_INTEGER;
 
-/** What is stored in the browser; source of truth of {@link AutosaveRecord}. */
-const autosaveRecordSchema = z.object({
+/**
+ * What is stored in the browser; source of truth of {@link AutosaveRecord}. Whatever is
+ * read back from IndexedDB or from the exit copy is checked against it before use.
+ */
+export const autosaveRecordSchema = z.object({
   /** Text of a project file holding the scene. */
   project: z.string(),
   /** Whether the scene had changes not saved in a file when it was stored. */

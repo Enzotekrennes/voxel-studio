@@ -8,7 +8,7 @@ model can be attached to it. A step made of several separate pieces (two curbs o
 side of a road) becomes one object per piece, so that each piece grows from its own
 center instead of flying in from the center of the step.
 
-It exposes :func:`import_voxel_studio` (the whole import), the operator
+It exposes ``import_voxel_studio`` (the whole import), the operator
 ``import_scene.voxel_studio`` (File > Import, once installed as an add-on) and a command
 line (``blender --python voxel_studio_import.py -- --input scene.glb``). It provides and
 animates no hand model, and it does not write the ``.blend`` file.
@@ -41,79 +41,109 @@ bl_info = {
     "description": "Import a Voxel Studio .glb export and animate its build steps",
     "category": "Import-Export",
 }
+"""Description of the add-on, read by Blender when the script is installed as one.
+
+It gives the name shown in the preferences, the version of the script, the oldest
+version of Blender it runs on and the place of its menu entry.
+"""
 
 logger = logging.getLogger(__name__)
+"""Logger of the module.
 
-#: Collection that receives the step objects and the target; reused by later imports.
+It carries the warning about steps kept whole and, on the command line, the outcome
+of the import.
+"""
+
 COLLECTION_NAME = "Voxel Studio"
+"""Collection that receives the step objects and the target; reused by later imports."""
 
-#: Name of the empty that travels from step to step; the user attaches a hand to it.
 TARGET_NAME = "VS_Target"
+"""Name of the empty that travels from step to step; the user attaches a hand to it."""
 
-#: Name of the material shared by the steps; the same as in the editor (`glb-builder.ts`).
 MATERIAL_NAME = "voxel_vertex_colors"
+"""Name of the material shared by the steps; the same as in the editor (``glb-builder.ts``)."""
 
-#: Roughness and metallic of the shared material when the script creates it: matte and
-#: non-metallic, a neutral base for a painted model, as the editor shows it.
 MATERIAL_ROUGHNESS = 1.0
+"""Roughness of the shared material when the script creates it.
+
+Fully rough: a matte, neutral base for a painted model, as the editor shows it.
+"""
+
 MATERIAL_METALLIC = 0.0
+"""Metallic value of the shared material when the script creates it: non-metallic."""
 
-#: Custom property that the glTF importer creates from `extras.step` of a node.
 STEP_PROPERTY = "step"
+"""Custom property that the glTF importer creates from ``extras.step`` of a node."""
 
-#: Name given to a step object, after its real step number; same as in the `.glb`.
 STEP_OBJECT_NAME_FORMAT = "step_{step:04d}"
+"""Name given to a step object, after its real step number; same as in the ``.glb``."""
 
-#: Name given to each object of a step made of several separate pieces: the name of the
-#: step, then the rank of the piece, from 1. Three digits hold `MAX_PIECES_PER_STEP`.
 PIECE_OBJECT_NAME_FORMAT = "step_{step:04d}_{piece:03d}"
+"""Name given to each object of a step made of several separate pieces.
 
-#: Distance, in meters, under which two parts of a step touch and so belong to the same
-#: piece: a hundredth of a voxel. It is far above the rounding of the 32-bit positions of
-#: the file (under a micrometer on a full 2.56 m grid) and far below the smallest gap
-#: between two parts that do not touch (one voxel, 1 cm).
+The name of the step, then the rank of the piece, from 1. Three digits hold
+``MAX_PIECES_PER_STEP``.
+"""
+
 PIECE_CONTACT_DISTANCE = 0.0001
+"""Distance, in meters, under which two parts of a step touch and form one piece.
 
-#: Highest number of pieces a step is split into; a step with more stays one object.
-#: Every piece costs one object, one mesh and one action in the Blender file. A step
-#: that a person builds in one go (fence posts, windows, road markings) has a few dozen
-#: pieces, rarely more than a hundred; several hundreds mean scattered voxels, such as
-#: a `.vox` model, which the editor places entirely in step 1, and a full grid could
-#: then give tens of thousands of objects. 256 leaves room for the first case, and
-#: creating 256 objects takes a few tenths of a second.
+A hundredth of a voxel. It is far above the rounding of the 32-bit positions of the
+file (under a micrometer on a full 2.56 m grid) and far below the smallest gap between
+two parts that do not touch (one voxel, 1 cm).
+"""
+
 MAX_PIECES_PER_STEP = 256
+"""Highest number of pieces a step is split into; a step with more stays one object.
 
-#: Decimals, in meters, to which two corners must agree to count as one position in the
-#: search for pieces: 10 micrometers, a tenth of `PIECE_CONTACT_DISTANCE`, so that
-#: corners taken as one position are well within contact of each other.
+Every piece costs one object, one mesh and one action in the Blender file. A step that
+a person builds in one go (fence posts, windows, road markings) has a few dozen pieces,
+rarely more than a hundred; several hundreds mean scattered voxels, such as a ``.vox``
+model, which the editor places entirely in step 1, and a full grid could then give tens
+of thousands of objects. 256 leaves room for the first case, and creating 256 objects
+takes a few tenths of a second.
+"""
+
 _POSITION_KEY_DIGITS = 5
+"""Decimals, in meters, to which two corners must agree to count as one position.
 
-#: Name of the temporary face layer that labels the faces of a step with their piece.
+Used by the search for pieces: 10 micrometers, a tenth of ``PIECE_CONTACT_DISTANCE``,
+so that corners taken as one position are well within contact of each other.
+"""
+
 _PIECE_LABEL_NAME = "voxel_studio_piece"
+"""Name of the temporary face layer that labels the faces of a step with their piece."""
 
-#: Default duration of a step, in frames: half a second at Blender's default 24 fps.
 DEFAULT_FRAMES_PER_STEP = 12
+"""Default duration of a step, in frames: half a second at Blender's default 24 fps."""
 
-#: Frame at which the first step starts: Blender scenes start at frame 1 by default.
 START_FRAME = 1
+"""Frame at which the first step starts: Blender scenes start at frame 1 by default."""
 
-#: Last frame a Blender scene can hold (``MAXFRAME`` in the source code of Blender); the
-#: end of a scene is clamped to it, so a longer animation would be cut without notice.
 LAST_FRAME = 1_048_574
+"""Last frame a Blender scene can hold (``MAXFRAME`` in the source code of Blender).
 
-#: Display size of the target empty, in meters: 5 voxels of 1 cm, visible next to a
-#: tabletop model without hiding it.
+The end of a scene is clamped to it, so a longer animation would be cut without notice.
+"""
+
 TARGET_DISPLAY_SIZE = 0.05
+"""Display size of the target empty, in meters.
 
-#: Options of the glTF importer. Scene extras and selection are left out so that the
-#: importer creates data-blocks only and touches nothing that already exists. Images are
-#: not packed: packing reads the image files a `.glb` points to and stores their content
-#: in the Blender file, and the script uses no image (see `_discard_imported_materials`).
+5 voxels of 1 cm: visible next to a tabletop model without hiding it.
+"""
+
 _GLTF_IMPORT_OPTIONS = {
     "import_scene_extras": False,
     "import_select_created_objects": False,
     "import_pack_images": False,
 }
+"""Options of the glTF importer.
+
+Scene extras and selection are left out so that the importer creates data-blocks only
+and touches nothing that already exists. Images are not packed: packing reads the image
+files a ``.glb`` points to and stores their content in the Blender file, and the script
+uses no image (see ``_discard_imported_materials``).
+"""
 
 
 class VoxelStudioImportError(Exception):
@@ -199,11 +229,11 @@ def import_voxel_studio(
     The file is first imported and checked. Only then is the scene changed for good: the
     step objects of a previous import are replaced, the new ones go to the collection
     ``COLLECTION_NAME`` with one shared vertex color material, each step scales from 0 to
-    1 from its start frame (see :func:`step_start_frame`) and is hidden before, and
+    1 from its start frame (see ``step_start_frame``) and is hidden before, and
     ``TARGET_NAME`` gets one location keyframe per step, on the center of the whole step.
 
     A step made of several separate pieces is replaced by one object per piece (see
-    :func:`_separate_pieces`), named after ``PIECE_OBJECT_NAME_FORMAT``; the pieces of a
+    ``_separate_pieces``), named after ``PIECE_OBJECT_NAME_FORMAT``; the pieces of a
     step grow together, over the frames of the step, each from its own center. A step of
     one piece keeps its object, named after ``STEP_OBJECT_NAME_FORMAT``. A step with more
     than ``MAX_PIECES_PER_STEP`` pieces is kept as one object and reported by a warning.
@@ -589,7 +619,7 @@ def _adopt_step_object(obj: bpy.types.Object, step: int, collection: bpy.types.C
 def _separate_pieces(obj: bpy.types.Object, step: int) -> list[bpy.types.Object] | None:
     """Replace a step object by one object per separate piece of its mesh.
 
-    A piece is a part of the step that touches no other part (see :func:`_find_pieces`
+    A piece is a part of the step that touches no other part (see ``_find_pieces``
     for what touching means). Each piece becomes an object whose origin is the center of
     the bounding box of the piece, so that scaling it makes the piece grow in place. The
     vertices do not move in the scene, and their colors and normals are kept.
@@ -604,7 +634,7 @@ def _separate_pieces(obj: bpy.types.Object, step: int) -> list[bpy.types.Object]
 
     Returns:
         The objects that now show the step: `obj` alone, or the new piece objects sorted
-        by the position of their center (see :func:`_create_piece_objects`). ``None``
+        by the position of their center (see ``_create_piece_objects``). ``None``
         when the step has more than ``MAX_PIECES_PER_STEP`` pieces: `obj` is then
         untouched, and the caller keeps it whole and warns the user.
 
@@ -844,7 +874,7 @@ def _share_vertex_color_material(
 
     A material named ``MATERIAL_NAME`` that existed before the import is reused, so that
     its settings survive a new import; otherwise the script creates one (see
-    :func:`_create_vertex_color_material`). The materials of the file are never used.
+    ``_create_vertex_color_material``). The materials of the file are never used.
 
     Args:
         step_objects: Step objects of the import.
@@ -868,11 +898,11 @@ def _create_vertex_color_material() -> bpy.types.Material:
 
     The material is matte and non-metallic (``MATERIAL_ROUGHNESS``, ``MATERIAL_METALLIC``)
     and hides back faces, like the single-sided material the editor writes to the file.
-    Its base color is plugged in by :func:`_ensure_color_attribute_node`.
+    Its base color is plugged in by ``_ensure_color_attribute_node``.
 
     Returns:
         A new material named ``MATERIAL_NAME``; the name must be free, which
-        :func:`_discard_imported_materials` guarantees when no such material existed
+        ``_discard_imported_materials`` guarantees when no such material existed
         before the import.
 
     Side effects:

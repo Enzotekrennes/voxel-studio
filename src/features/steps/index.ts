@@ -3,6 +3,8 @@
  * position and playback), the controller that applies it to a viewport and runs the
  * replay clock, the "next step" shortcut and the voxel count per step. Other features
  * import from here only.
+ *
+ * @module
  */
 export { countVoxelsByStep } from './step-counts';
 export {

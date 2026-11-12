@@ -93,12 +93,47 @@ function showToast(tone: ToastTone, message: string, options: ToastOptions = {})
  * toast.error('Import impossible : …', { action: { label: 'Choisir un autre fichier', onSelect } });
  */
 export const toast = {
+  /**
+   * Shows a neutral message: a fact the user should know, neither a success nor a
+   * problem (nothing to export, an update is available).
+   *
+   * @param message - Text of the message, in French.
+   * @param options - Button, persistence and deduplication of the message.
+   * @returns Id of the message on screen (the one already shown, with `unique`), to pass
+   *   to {@link dismissToast}.
+   */
   info: (message: string, options?: ToastOptions): number =>
     showToast('info', message, options),
+  /**
+   * Shows the confirmation of an action that worked (scene saved, file exported).
+   *
+   * @param message - Text of the message, in French.
+   * @param options - Button, persistence and deduplication of the message.
+   * @returns Id of the message on screen (the one already shown, with `unique`), to pass
+   *   to {@link dismissToast}.
+   */
   success: (message: string, options?: ToastOptions): number =>
     showToast('success', message, options),
+  /**
+   * Shows a warning: the editor carries on, but something did not go as the user may
+   * expect (a file imported in part, a saved scene left aside, an edit refused).
+   *
+   * @param message - Text of the message, in French.
+   * @param options - Button, persistence and deduplication of the message.
+   * @returns Id of the message on screen (the one already shown, with `unique`), to pass
+   *   to {@link dismissToast}.
+   */
   warning: (message: string, options?: ToastOptions): number =>
     showToast('warning', message, options),
+  /**
+   * Shows the failure of an action, announced at once to assistive technologies. The
+   * message stays until the user closes it, whatever `persistent` says.
+   *
+   * @param message - Text of the message, in French: what failed and what to do next.
+   * @param options - Button and deduplication of the message.
+   * @returns Id of the message on screen (the one already shown, with `unique`), to pass
+   *   to {@link dismissToast}.
+   */
   error: (message: string, options?: ToastOptions): number =>
     showToast('error', message, options),
 };

@@ -14,6 +14,8 @@
  *
  * Used by the build configuration (`vite.config.ts`) only: nothing here runs in the
  * browser. The development server gets no policy (see `contentSecurityPolicyPlugin`).
+ *
+ * @module
  */
 import type { Plugin } from 'vite';
 

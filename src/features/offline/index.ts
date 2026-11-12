@@ -6,6 +6,8 @@
  *
  * The build configuration (`vite.config.ts`) imports `./base-path` directly instead:
  * this index pulls in interface code that a Node script cannot load.
+ *
+ * @module
  */
 export {
   OFFLINE_READY_MESSAGE,

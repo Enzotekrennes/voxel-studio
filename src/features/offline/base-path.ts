@@ -9,6 +9,8 @@
  * Asset URLs, the web manifest and the scope of the service worker all derive from the
  * base path. The running application does not call `resolveBasePath`: it reads the
  * result from `import.meta.env.BASE_URL`.
+ *
+ * @module
  */
 
 /** Base path of a site served at the root of its domain; used when `BASE_PATH` is not set. */

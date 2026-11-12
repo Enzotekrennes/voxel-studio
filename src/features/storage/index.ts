@@ -5,10 +5,13 @@
  * every file action shares (file picker, download, file name, confirmation before a
  * file replaces an unsaved scene, weight limit of a scene that comes from a file). Other
  * features import from here only.
+ *
+ * @module
  */
 export {
   AUTOSAVE_DELAY_MS,
   AUTOSAVE_DISABLED_MESSAGE,
+  autosaveRecordSchema,
   startSceneStorage,
   type AutosaveRecord,
   type SceneStorageOptions,

@@ -1,6 +1,8 @@
 /**
  * Public API of the scene model: voxel grid in chunks, palette, color conversion, scene
  * state, editing commands and undo/redo history. Other features import from here only.
+ *
+ * @module
  */
 export { SRGB_TO_LINEAR } from './color-space';
 export { SceneError, type SceneErrorCode } from './errors';

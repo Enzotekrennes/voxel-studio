@@ -4,6 +4,8 @@
  * moves and the WebGL 2 check. Other features import from here, and from
  * `./maquette` for the render mode (editing view or maquette preview) and the PNG
  * capture.
+ *
+ * @module
  */
 export { NO_OCCLUDER_STEP, meshChunk, type ChunkMeshData } from './chunk-mesher';
 export {

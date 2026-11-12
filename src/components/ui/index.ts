@@ -2,6 +2,8 @@
  * Public API of the generic interface components: buttons, tool buttons, switch, menu,
  * tooltip, dialog, fields, drop-down list, icons and temporary messages. They hold no
  * editor logic and take every visual value from the design tokens.
+ *
+ * @module
  */
 export {
   Button,

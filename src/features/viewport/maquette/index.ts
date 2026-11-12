@@ -7,6 +7,8 @@
  * Kept apart from the public API of the viewport (`../index.ts`): the capture action
  * builds on the storage feature, which builds on the steps feature, which imports the
  * viewport API. Exported from there, it would close that loop.
+ *
+ * @module
  */
 export {
   PNG_FILE_EXTENSION,
@@ -24,6 +26,7 @@ export {
   type MaquetteUnavailableReason,
 } from './maquette-support';
 export { type PngCapture } from './png-capture';
+export { CAPTURE_SCALES } from '../render-config';
 export {
   attachRenderModeController,
   type RenderModeViewport,

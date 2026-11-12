@@ -6,8 +6,44 @@
 import type { ReactElement } from 'react';
 
 /**
- * Path data of each icon, in a 20 × 20 view box. The transport icons of the step
- * timeline (`toStart` to `toEnd`) move the replay; `addStep` creates a build step.
+ * Name of an icon of the set. The transport icons of the step timeline (`toStart` to
+ * `toEnd`) move the replay; `addStep` creates a build step.
+ */
+export type IconName =
+  | 'newScene'
+  | 'open'
+  | 'save'
+  | 'importFile'
+  | 'exportFile'
+  | 'undo'
+  | 'redo'
+  | 'capture'
+  | 'addVoxel'
+  | 'removeVoxel'
+  | 'paint'
+  | 'box'
+  | 'fill'
+  | 'symmetry'
+  | 'check'
+  | 'toStart'
+  | 'previousStep'
+  | 'play'
+  | 'pause'
+  | 'nextStepView'
+  | 'toEnd'
+  | 'addStep'
+  | 'chevronDown'
+  | 'close'
+  | 'keyboard'
+  | 'info'
+  | 'success'
+  | 'warning'
+  | 'error'
+  | 'spinner';
+
+/**
+ * Path data of each icon, in a 20 × 20 view box: one entry per {@link IconName}. The
+ * compiler refuses a name without paths as well as paths without a name.
  */
 const ICON_PATHS = {
   newScene: ['M5 2.75h6.5L15 6.25v11H5z', 'M11.25 2.75v3.5H15', 'M10 9v5M7.5 11.5h5'],
@@ -98,10 +134,7 @@ const ICON_PATHS = {
     'M10 6v5M10 13.75v.5',
   ],
   spinner: ['M10 2.75a7.25 7.25 0 1 1-7.25 7.25'],
-} satisfies Record<string, readonly string[]>;
-
-/** Name of an icon of the set. */
-export type IconName = keyof typeof ICON_PATHS;
+} satisfies Record<IconName, readonly string[]>;
 
 /** Props of {@link Icon}. */
 export interface IconProps {

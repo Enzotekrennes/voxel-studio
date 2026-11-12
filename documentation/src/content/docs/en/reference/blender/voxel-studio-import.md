@@ -18,7 +18,7 @@ model can be attached to it. A step made of several separate pieces (two curbs o
 side of a road) becomes one object per piece, so that each piece grows from its own
 center instead of flying in from the center of the step.
 
-It exposes :func:`import_voxel_studio` (the whole import), the operator
+It exposes ``import_voxel_studio`` (the whole import), the operator
 ``import_scene.voxel_studio`` (File > Import, once installed as an add-on) and a command
 line (``blender --python voxel_studio_import.py -- --input scene.glb``). It provides and
 animates no hand model, and it does not write the ``.blend`` file.
@@ -40,22 +40,22 @@ Written for and tested with Blender 5.1.
 
 **Attributes:**
 
-- [**COLLECTION_NAME**](#voxel_studio_importcollection_name) – 
-- [**DEFAULT_FRAMES_PER_STEP**](#voxel_studio_importdefault_frames_per_step) – 
-- [**LAST_FRAME**](#voxel_studio_importlast_frame) – 
-- [**MATERIAL_METALLIC**](#voxel_studio_importmaterial_metallic) – 
-- [**MATERIAL_NAME**](#voxel_studio_importmaterial_name) – 
-- [**MATERIAL_ROUGHNESS**](#voxel_studio_importmaterial_roughness) – 
-- [**MAX_PIECES_PER_STEP**](#voxel_studio_importmax_pieces_per_step) – 
-- [**PIECE_CONTACT_DISTANCE**](#voxel_studio_importpiece_contact_distance) – 
-- [**PIECE_OBJECT_NAME_FORMAT**](#voxel_studio_importpiece_object_name_format) – 
-- [**START_FRAME**](#voxel_studio_importstart_frame) – 
-- [**STEP_OBJECT_NAME_FORMAT**](#voxel_studio_importstep_object_name_format) – 
-- [**STEP_PROPERTY**](#voxel_studio_importstep_property) – 
-- [**TARGET_DISPLAY_SIZE**](#voxel_studio_importtarget_display_size) – 
-- [**TARGET_NAME**](#voxel_studio_importtarget_name) – 
-- [**bl_info**](#voxel_studio_importbl_info) – 
-- [**logger**](#voxel_studio_importlogger) – 
+- [**COLLECTION_NAME**](#voxel_studio_importcollection_name) – Collection that receives the step objects and the target; reused by later imports.
+- [**DEFAULT_FRAMES_PER_STEP**](#voxel_studio_importdefault_frames_per_step) – Default duration of a step, in frames: half a second at Blender's default 24 fps.
+- [**LAST_FRAME**](#voxel_studio_importlast_frame) – Last frame a Blender scene can hold (``MAXFRAME`` in the source code of Blender).
+- [**MATERIAL_METALLIC**](#voxel_studio_importmaterial_metallic) – Metallic value of the shared material when the script creates it: non-metallic.
+- [**MATERIAL_NAME**](#voxel_studio_importmaterial_name) – Name of the material shared by the steps; the same as in the editor (``glb-builder.ts``).
+- [**MATERIAL_ROUGHNESS**](#voxel_studio_importmaterial_roughness) – Roughness of the shared material when the script creates it.
+- [**MAX_PIECES_PER_STEP**](#voxel_studio_importmax_pieces_per_step) – Highest number of pieces a step is split into; a step with more stays one object.
+- [**PIECE_CONTACT_DISTANCE**](#voxel_studio_importpiece_contact_distance) – Distance, in meters, under which two parts of a step touch and form one piece.
+- [**PIECE_OBJECT_NAME_FORMAT**](#voxel_studio_importpiece_object_name_format) – Name given to each object of a step made of several separate pieces.
+- [**START_FRAME**](#voxel_studio_importstart_frame) – Frame at which the first step starts: Blender scenes start at frame 1 by default.
+- [**STEP_OBJECT_NAME_FORMAT**](#voxel_studio_importstep_object_name_format) – Name given to a step object, after its real step number; same as in the ``.glb``.
+- [**STEP_PROPERTY**](#voxel_studio_importstep_property) – Custom property that the glTF importer creates from ``extras.step`` of a node.
+- [**TARGET_DISPLAY_SIZE**](#voxel_studio_importtarget_display_size) – Display size of the target empty, in meters.
+- [**TARGET_NAME**](#voxel_studio_importtarget_name) – Name of the empty that travels from step to step; the user attaches a hand to it.
+- [**bl_info**](#voxel_studio_importbl_info) – Description of the add-on, read by Blender when the script is installed as one.
+- [**logger**](#voxel_studio_importlogger) – Logger of the module.
 
 ### `voxel_studio_import.COLLECTION_NAME`
 
@@ -63,11 +63,15 @@ Written for and tested with Blender 5.1.
 COLLECTION_NAME = 'Voxel Studio'
 ```
 
+Collection that receives the step objects and the target; reused by later imports.
+
 ### `voxel_studio_import.DEFAULT_FRAMES_PER_STEP`
 
 ```python
 DEFAULT_FRAMES_PER_STEP = 12
 ```
+
+Default duration of a step, in frames: half a second at Blender's default 24 fps.
 
 ### `voxel_studio_import.IMPORT_SCENE_OT_voxel_studio`
 
@@ -196,11 +200,17 @@ unsplit_steps: tuple[int, ...] = ()
 LAST_FRAME = 1048574
 ```
 
+Last frame a Blender scene can hold (``MAXFRAME`` in the source code of Blender).
+
+The end of a scene is clamped to it, so a longer animation would be cut without notice.
+
 ### `voxel_studio_import.MATERIAL_METALLIC`
 
 ```python
 MATERIAL_METALLIC = 0.0
 ```
+
+Metallic value of the shared material when the script creates it: non-metallic.
 
 ### `voxel_studio_import.MATERIAL_NAME`
 
@@ -208,11 +218,17 @@ MATERIAL_METALLIC = 0.0
 MATERIAL_NAME = 'voxel_vertex_colors'
 ```
 
+Name of the material shared by the steps; the same as in the editor (``glb-builder.ts``).
+
 ### `voxel_studio_import.MATERIAL_ROUGHNESS`
 
 ```python
 MATERIAL_ROUGHNESS = 1.0
 ```
+
+Roughness of the shared material when the script creates it.
+
+Fully rough: a matte, neutral base for a painted model, as the editor shows it.
 
 ### `voxel_studio_import.MAX_PIECES_PER_STEP`
 
@@ -220,11 +236,26 @@ MATERIAL_ROUGHNESS = 1.0
 MAX_PIECES_PER_STEP = 256
 ```
 
+Highest number of pieces a step is split into; a step with more stays one object.
+
+Every piece costs one object, one mesh and one action in the Blender file. A step that
+a person builds in one go (fence posts, windows, road markings) has a few dozen pieces,
+rarely more than a hundred; several hundreds mean scattered voxels, such as a ``.vox``
+model, which the editor places entirely in step 1, and a full grid could then give tens
+of thousands of objects. 256 leaves room for the first case, and creating 256 objects
+takes a few tenths of a second.
+
 ### `voxel_studio_import.PIECE_CONTACT_DISTANCE`
 
 ```python
 PIECE_CONTACT_DISTANCE = 0.0001
 ```
+
+Distance, in meters, under which two parts of a step touch and form one piece.
+
+A hundredth of a voxel. It is far above the rounding of the 32-bit positions of the
+file (under a micrometer on a full 2.56 m grid) and far below the smallest gap between
+two parts that do not touch (one voxel, 1 cm).
 
 ### `voxel_studio_import.PIECE_OBJECT_NAME_FORMAT`
 
@@ -232,11 +263,18 @@ PIECE_CONTACT_DISTANCE = 0.0001
 PIECE_OBJECT_NAME_FORMAT = 'step_{step:04d}_{piece:03d}'
 ```
 
+Name given to each object of a step made of several separate pieces.
+
+The name of the step, then the rank of the piece, from 1. Three digits hold
+``MAX_PIECES_PER_STEP``.
+
 ### `voxel_studio_import.START_FRAME`
 
 ```python
 START_FRAME = 1
 ```
+
+Frame at which the first step starts: Blender scenes start at frame 1 by default.
 
 ### `voxel_studio_import.STEP_OBJECT_NAME_FORMAT`
 
@@ -244,11 +282,15 @@ START_FRAME = 1
 STEP_OBJECT_NAME_FORMAT = 'step_{step:04d}'
 ```
 
+Name given to a step object, after its real step number; same as in the ``.glb``.
+
 ### `voxel_studio_import.STEP_PROPERTY`
 
 ```python
 STEP_PROPERTY = 'step'
 ```
+
+Custom property that the glTF importer creates from ``extras.step`` of a node.
 
 ### `voxel_studio_import.TARGET_DISPLAY_SIZE`
 
@@ -256,11 +298,17 @@ STEP_PROPERTY = 'step'
 TARGET_DISPLAY_SIZE = 0.05
 ```
 
+Display size of the target empty, in meters.
+
+5 voxels of 1 cm: visible next to a tabletop model without hiding it.
+
 ### `voxel_studio_import.TARGET_NAME`
 
 ```python
 TARGET_NAME = 'VS_Target'
 ```
+
+Name of the empty that travels from step to step; the user attaches a hand to it.
 
 ### `voxel_studio_import.VoxelStudioImportError`
 
@@ -274,6 +322,11 @@ Raised when a file cannot be imported; the Blender scene is left as it was.
 bl_info = {'name': 'Voxel Studio Import', 'author': 'Voxel Studio', 'version': (1, 0, 0), 'blender': (5, 1, 0), 'location': 'File > Import > Voxel Studio (.glb)', 'description': 'Import a Voxel Studio .glb export and animate its build steps', 'category': 'Import-Export'}
 ```
 
+Description of the add-on, read by Blender when the script is installed as one.
+
+It gives the name shown in the preferences, the version of the script, the oldest
+version of Blender it runs on and the place of its menu entry.
+
 ### `voxel_studio_import.import_voxel_studio`
 
 ```python
@@ -285,11 +338,11 @@ Import a Voxel Studio ``.glb`` into the current scene and animate its build orde
 The file is first imported and checked. Only then is the scene changed for good: the
 step objects of a previous import are replaced, the new ones go to the collection
 ``COLLECTION_NAME`` with one shared vertex color material, each step scales from 0 to
-1 from its start frame (see :func:`step_start_frame`) and is hidden before, and
+1 from its start frame (see ``step_start_frame``) and is hidden before, and
 ``TARGET_NAME`` gets one location keyframe per step, on the center of the whole step.
 
 A step made of several separate pieces is replaced by one object per piece (see
-:func:`_separate_pieces`), named after ``PIECE_OBJECT_NAME_FORMAT``; the pieces of a
+``_separate_pieces``), named after ``PIECE_OBJECT_NAME_FORMAT``; the pieces of a
 step grow together, over the frames of the step, each from its own center. A step of
 one piece keeps its object, named after ``STEP_OBJECT_NAME_FORMAT``. A step with more
 than ``MAX_PIECES_PER_STEP`` pieces is kept as one object and reported by a warning.
@@ -324,6 +377,11 @@ file.
 ```python
 logger = logging.getLogger(__name__)
 ```
+
+Logger of the module.
+
+It carries the warning about steps kept whole and, on the command line, the outcome
+of the import.
 
 ### `voxel_studio_import.register`
 

@@ -4,6 +4,8 @@
  * (session, active tool and color, symmetry, box preview, undo/redo, editing lock), the
  * pointer controller that drives a viewport and the keyboard shortcuts. Other features
  * import from here only.
+ *
+ * @module
  */
 export {
   MAX_BOX_VOXELS,

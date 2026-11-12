@@ -2,6 +2,8 @@
  * Public API of the `.glb` export: the file action to plug into the editor shell, the
  * generation of the file, and the constants of the file format. Other features import
  * from here only.
+ *
+ * @module
  */
 export { GLB_FILE_EXTENSION, exportGlb } from './export-glb-action';
 export {
