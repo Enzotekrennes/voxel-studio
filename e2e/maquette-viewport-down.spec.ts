@@ -9,7 +9,7 @@
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
-import { addPageStyles, countDistinctColors, expectCanvas } from './support';
+import { addPageStyles, drawnCanvas, expectCanvas } from './support';
 
 /**
  * Time allowed to the test, in milliseconds: the default configuration runs Chromium
@@ -94,8 +94,7 @@ test('while the 3D view could not start, the switch of the preview is off and di
     Reflect.set(window, flag, true);
   }, CONTEXT_ALLOWED_FLAG);
   await page.getByRole('button', { name: 'Réessayer' }).click();
-  const canvas = page.locator('canvas');
-  await expect.poll(() => countDistinctColors(page, canvas)).toBeGreaterThan(200);
+  const canvas = await drawnCanvas(page);
   await expect(failure).toHaveCount(0);
   await expect(toggle).not.toHaveAttribute('aria-disabled');
   await expect(toggle).toHaveAttribute('aria-checked', 'false');

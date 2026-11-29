@@ -44,12 +44,7 @@ import {
   sortedVoxels,
   type FileVoxel,
 } from './acceptance-support';
-import {
-  clickAndLeave,
-  countDistinctColors,
-  openEditor,
-  viewportPoints,
-} from './support';
+import { clickAndLeave, drawnCanvas, openEditor, viewportPoints } from './support';
 
 /** Port of the main preview server; the build for the sub-path is on the next one. */
 const PORT = Number(process.env.E2E_PORT ?? 4173);
@@ -92,21 +87,6 @@ const SERVICE_WORKER_TIMEOUT_MS = 30_000;
 const VISIBLE_LABEL = 'Importer .vox';
 
 test.use({ serviceWorkers: 'allow' });
-
-/**
- * Waits until the 3D view is drawn.
- *
- * @param page - Page of the test.
- * @param timeout - Time given to the view to be drawn, in milliseconds.
- * @returns The canvas of the viewport.
- */
-async function drawnCanvas(page: Page, timeout = 5000): Promise<Locator> {
-  const canvas = page.locator('canvas');
-  await expect
-    .poll(() => countDistinctColors(page, canvas), { timeout })
-    .toBeGreaterThan(200);
-  return canvas;
-}
 
 /**
  * Lays one voxel in the middle of the view; on a voxel already there, it stacks.

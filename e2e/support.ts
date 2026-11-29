@@ -1,6 +1,7 @@
 /**
  * Helpers shared by the end-to-end tests: decoding canvas screenshots, pointing at the
- * 3D view, adding style rules to the page, and opening the editor in a state where canvas screenshots can be compared.
+ * 3D view, adding style rules to the page, waiting for the first picture of the 3D view,
+ * and opening the editor in a state where canvas screenshots can be compared.
  * Not a test file.
  */
 import { expect, type Locator, type Page } from '@playwright/test';
@@ -99,6 +100,47 @@ export async function addPageStyles(
 }
 
 /**
+ * Time given to the 3D view to show its first picture, in milliseconds, where an
+ * assertion gets 5 s by default.
+ *
+ * Only this wait is longer, because only it starts a renderer: the first capture of a
+ * page covers the creation of the graphics context, the compilation of the shaders by
+ * the software renderer and the first frame, and it is a single call (screenshot, then
+ * decoding) that the poll drops without a value when the time is up. With the default
+ * 8 workers it takes about 1 s, three to five times a later capture of the same page;
+ * it reaches 6 s when 48 workers share the processor, and went over the default in the
+ * first tests of a run started on a machine that had been idle for long. 15 s is three
+ * times the default and half the time of a test, so a view that never draws still fails
+ * here, on its own message, before the test times out.
+ */
+export const FIRST_PAINT_TIMEOUT_MS = 15_000;
+
+/**
+ * Waits until the 3D view shows its first picture, after a page load, a reload or a
+ * start of the view. A blank or single-color canvas has one color; the backdrop
+ * gradient, the table and the grid have many.
+ *
+ * @param page - Page of the test, with the editor loaded or loading.
+ * @param timeout - Time given to the view to be drawn, in milliseconds; more than
+ *   {@link FIRST_PAINT_TIMEOUT_MS} only for a test that loads the machine on purpose.
+ * @returns The canvas of the viewport.
+ * @throws When the view is not drawn in time: the assertion fails, and the test with it.
+ */
+export async function drawnCanvas(
+  page: Page,
+  timeout = FIRST_PAINT_TIMEOUT_MS,
+): Promise<Locator> {
+  const canvas = page.locator('canvas');
+  await expect
+    .poll(() => countDistinctColors(page, canvas), {
+      message: 'The 3D view shows its first picture',
+      timeout,
+    })
+    .toBeGreaterThan(200);
+  return canvas;
+}
+
+/**
  * Opens the editor and waits until the 3D view is drawn. Hides what is drawn over the
  * canvas and changes with the interface rather than with the scene (tool hint, messages,
  * focus ring), so that two canvas screenshots differ only when the scene does.
@@ -112,9 +154,7 @@ export async function openEditor(page: Page): Promise<Locator> {
     page,
     '.viewport-hint, .toast-region { visibility: hidden !important; } canvas { outline: none !important; } .viewport::after { display: none !important; }',
   );
-  const canvas = page.locator('canvas');
-  await expect.poll(() => countDistinctColors(page, canvas)).toBeGreaterThan(200);
-  return canvas;
+  return drawnCanvas(page);
 }
 
 /**

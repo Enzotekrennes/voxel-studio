@@ -27,7 +27,7 @@ import {
   saveAndRead,
 } from './acceptance-support';
 import { watchPolicyViolations } from './content-security-policy-support';
-import { clickAndLeave, countDistinctColors, viewportPoints } from './support';
+import { clickAndLeave, drawnCanvas, viewportPoints } from './support';
 
 /** Port of the main preview server; the build for the sub-path is on the next one. */
 const PORT = Number(process.env.E2E_PORT ?? 4173);
@@ -107,8 +107,7 @@ for (const site of SITES) {
 
       // Opening: scripts, stylesheet, icon, web manifest.
       await page.goto(site.url);
-      const canvas = page.locator('canvas');
-      await expect.poll(() => countDistinctColors(page, canvas)).toBeGreaterThan(200);
+      const canvas = await drawnCanvas(page);
       const { center, away } = await viewportPoints(canvas);
 
       // Laying voxels on two steps.
@@ -157,7 +156,7 @@ for (const site of SITES) {
         .poll(async () => (await readAutosave(page))?.project.voxels.length)
         .toBe(1);
       await page.reload();
-      await expect.poll(() => countDistinctColors(page, canvas)).toBeGreaterThan(200);
+      await drawnCanvas(page);
       await expectFooter(page, 'Étape 1 / 1 · 1 voxel');
 
       expect(pageErrors).toEqual([]);

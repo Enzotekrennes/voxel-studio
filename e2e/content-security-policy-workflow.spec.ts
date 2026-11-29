@@ -15,12 +15,7 @@ import { expect, test, type Download, type Page } from '@playwright/test';
 
 import { expectFooter } from './acceptance-support';
 import { watchPolicyViolations } from './content-security-policy-support';
-import {
-  clickAndLeave,
-  countDistinctColors,
-  openEditor,
-  viewportPoints,
-} from './support';
+import { clickAndLeave, drawnCanvas, openEditor, viewportPoints } from './support';
 
 /** First eight bytes of every PNG file. */
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -229,7 +224,7 @@ test('a whole working session runs without any policy refusal and every download
     window.dispatchEvent(new Event('pagehide'));
   });
   await page.reload();
-  await expect.poll(() => countDistinctColors(page, canvas)).toBeGreaterThan(200);
+  await drawnCanvas(page);
   await expect(summary).toHaveText(beforeReload);
 
   expect(problems).toEqual([]);

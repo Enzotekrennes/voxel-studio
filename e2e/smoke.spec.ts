@@ -5,7 +5,7 @@
  */
 import { expect, test } from '@playwright/test';
 
-import { countDistinctColors, openEditor } from './support';
+import { drawnCanvas, openEditor } from './support';
 
 test('the built application loads with its design tokens and without errors', async ({
   page,
@@ -41,7 +41,7 @@ test('the viewport fills the space left by the top bar, the tools and the palett
   expect(await canvas.boundingBox()).toEqual({ x: 56, y: 48, width: 928, height: 656 });
   // A blank or single-color canvas has one color; the backdrop gradient, the table and
   // the grid have many.
-  await expect.poll(() => countDistinctColors(page, canvas)).toBeGreaterThan(200);
+  await drawnCanvas(page);
   await expect(canvas).toBeFocused();
 });
 

@@ -31,7 +31,7 @@ import {
   type FileVoxel,
 } from './acceptance-support';
 import { watchPolicyViolations } from './content-security-policy-support';
-import { clickAndLeave, countDistinctColors, viewportPoints } from './support';
+import { clickAndLeave, drawnCanvas, viewportPoints } from './support';
 
 /** Message shown once the build is cached for the first time. */
 const OFFLINE_READY = 'Voxel Studio fonctionne maintenant hors ligne.';
@@ -72,18 +72,6 @@ self.addEventListener('fetch', (event) => {
 function applicationUrl(baseURL: string | undefined): string {
   if (baseURL === undefined) throw new Error('The project has no base URL.');
   return new URL('./', baseURL).href;
-}
-
-/**
- * Waits until the 3D view is drawn, after a navigation or a reload.
- *
- * @param page - Page of the test.
- * @returns The canvas of the viewport.
- */
-async function drawnCanvas(page: Page): Promise<Locator> {
-  const canvas = page.locator('canvas');
-  await expect.poll(() => countDistinctColors(page, canvas)).toBeGreaterThan(200);
-  return canvas;
 }
 
 /**
