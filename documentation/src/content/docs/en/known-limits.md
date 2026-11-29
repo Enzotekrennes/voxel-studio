@@ -83,8 +83,17 @@ The editor is tuned to stay fluid up to about 200,000 voxels. Beyond that:
 
 ## Tests
 
-- Four browser tests of the first display failed once on a busy machine, then passed
-  without any change; the cause is not diagnosed.
+- The cause of the browser tests that failed at the first display is found: the wait for
+  the first display of the 3D view was limited to 5 s in the tests, and the first capture
+  of a page follows the load of the processor. The editor was not at fault: the view was
+  never seen empty.
+- This wait is now 15 s, in that place only (`FIRST_PAINT_TIMEOUT_MS` in
+  `e2e/support.ts`).
+- The original cold start, the first run after the machine had been idle for long, could
+  not be reproduced: 15 s is a reasoned margin, not a measured bound.
+- Under very heavy load (56 test processes in parallel instead of the default 8), two
+  acceptance tests of the first feature (`e2e/acceptance-f1.spec.ts`) go over their time
+  limit of 30 s. This has never been seen with the default setting.
 
 ## Technical
 

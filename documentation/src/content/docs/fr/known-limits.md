@@ -90,8 +90,18 @@ L'éditeur est réglé pour rester fluide jusqu'à environ 200 000 voxels. Au-de
 
 ## Tests
 
-- Quatre tests navigateur du premier affichage ont échoué une fois sur une machine
-  chargée, puis sont passés sans aucun changement ; la cause n'est pas diagnostiquée.
+- La cause des tests navigateur qui avaient échoué au premier affichage est trouvée :
+  l'attente du premier affichage de la vue 3D était limitée à 5 s dans les tests, et la
+  première capture d'une page suit la charge du processeur. L'éditeur n'était pas en
+  cause : la vue n'a jamais été vue vide.
+- Cette attente est passée à 15 s, à cet endroit seulement (`FIRST_PAINT_TIMEOUT_MS` dans
+  `e2e/support.ts`).
+- Le démarrage à froid d'origine, le premier lancement après une longue inactivité de la
+  machine, n'a pas pu être reproduit : 15 s est une marge raisonnée, pas une borne
+  mesurée.
+- Sous très forte charge (56 processus de test en parallèle au lieu des 8 par défaut),
+  deux tests d'acceptation de la première fonctionnalité (`e2e/acceptance-f1.spec.ts`)
+  dépassent leur délai de 30 s. Cela n'a jamais été vu avec le réglage par défaut.
 
 ## Technique
 
