@@ -28,7 +28,7 @@ export interface ToolDescription {
   readonly startsGroup?: boolean;
 }
 
-/** Tools of the column, in design order (design.md, toolbar). */
+/** Tools of the column, from top to bottom: editing modes first, then shape tools. */
 export const TOOL_DESCRIPTIONS: readonly ToolDescription[] = [
   {
     id: 'add',

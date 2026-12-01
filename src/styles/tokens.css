@@ -7,7 +7,7 @@
  * hard-coded anywhere else. Scene colors are read once by the viewport at start-up
  * (getComputedStyle on :root) so the 3D look and the UI stay in one file. Numeric render
  * settings (light intensities, shadow radius, AO, bevel) are not CSS concerns and live in
- * the viewport's render configuration, as specified in docs/design.md.
+ * the viewport's render configuration (`src/features/viewport/render-config.ts`).
  *
  * Single dark theme on purpose: the viewport is the content, so the chrome recedes and
  * does not compete with the lit scene; a dark surround also keeps the eye's adaptation
@@ -116,7 +116,7 @@
   --scene-table: #dacab0;
   /* Darker band marking the editable grid footprint on the table (editing view only). */
   --scene-table-footprint: #cebc9f;
-  /* Grid lines drawn on the footprint; alpha is applied by the viewport (see design.md). */
+  /* Grid lines drawn on the footprint; alpha comes from the viewport's render settings. */
   --scene-grid-minor: #3a2e20;
   --scene-grid-major: #2a2016;
   /* Axis lines at the grid origin, muted to stay readable on the table. */
@@ -219,7 +219,7 @@
   --size-swatch: 15px;
   /* Gap between palette swatches. */
   --size-swatch-gap: 1px;
-  /* Side of the drawn icons: 20px grid, 1.5px stroke (see docs/design.md). */
+  /* Side of the drawn icons: 20px grid, 1.5px stroke. */
   --size-icon: 20px;
   /* Icon of a tool button that also shows a badge under it (active symmetry axes):
      the 40px button then holds a 16px icon over a 12px line of text. */

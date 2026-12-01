@@ -13,7 +13,7 @@ import { PALETTE_COLOR_COUNT, type Palette, type RgbaColor } from '../scene';
 
 import { colorToHex, parseHexColor } from './palette-color';
 
-/** Swatches per row: 16 × 16 is the layout of the `.vox` palette (design.md). */
+/** Swatches per row: 16 × 16 is the layout of the `.vox` palette. */
 const COLUMNS = 16;
 
 /** Props of {@link PalettePanel}. */

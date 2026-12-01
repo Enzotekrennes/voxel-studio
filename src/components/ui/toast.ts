@@ -47,7 +47,7 @@ export interface Toast {
   readonly persistent: boolean;
 }
 
-/** Most messages shown at once (design.md): the oldest goes when a fourth arrives. */
+/** Most messages shown at once: the oldest goes when a fourth arrives. */
 export const MAX_VISIBLE_TOASTS = 3;
 
 interface ToastState {

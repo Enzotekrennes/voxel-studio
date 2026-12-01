@@ -112,7 +112,7 @@
   white-space: nowrap;
 }
 
-/* Below 1280px the top bar shows no label (design.md, layout); 1279px is that limit. */
+/* Below 1280px the top bar shows no label; 1279px is that limit. */
 @media (max-width: 1279px) {
   .toggle--label-wide-only .toggle__label {
     position: absolute;

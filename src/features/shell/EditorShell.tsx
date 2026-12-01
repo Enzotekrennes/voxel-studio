@@ -159,7 +159,7 @@ function Editor({
     [],
   );
 
-  // The viewport takes the focus at start (design.md), once the first scene is shown,
+  // The viewport takes the focus at start, once the first scene is shown,
   // so that the camera keys and the shortcuts work at once.
   const sceneShown = session !== null;
   const initialFocusDone = useRef(false);

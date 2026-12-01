@@ -58,7 +58,7 @@ export const SMALL_SCENE_AUTOSAVE_DELAY_MS = 100;
 export const AUTOSAVE_DISABLED_MESSAGE =
   'La sauvegarde automatique est désactivée : ce navigateur ne permet pas de conserver la scène (navigation privée ou stockage bloqué). Enregistrez votre scène dans un fichier avant de fermer la page.';
 
-/** Message shown when the storage of the browser is full (design.md, messages). */
+/** Message shown when the storage of the browser is full. */
 export const STORAGE_FULL_MESSAGE =
   "Enregistrement impossible : l'espace du navigateur est plein. Enregistrez la scène dans un fichier.";
 

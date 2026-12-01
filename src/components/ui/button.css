@@ -117,7 +117,7 @@
   white-space: nowrap;
 }
 
-/* Below 1280px the top bar shows icons only (design.md, layout); 1279px is that limit. */
+/* Below 1280px the top bar shows icons only; 1279px is that limit. */
 @media (max-width: 1279px) {
   .button--label-wide-only {
     padding: 0;

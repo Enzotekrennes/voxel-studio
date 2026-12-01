@@ -45,7 +45,7 @@ export interface FileActionDescription {
   readonly shortcut?: string;
 }
 
-/** Labels and shortcuts of the file actions (design.md, top bar). */
+/** Labels and shortcuts of the file actions of the top bar. */
 export const FILE_ACTION_DESCRIPTIONS: Readonly<
   Record<FileActionId, FileActionDescription>
 > = {

@@ -1,9 +1,8 @@
 /**
  * Numeric settings of the viewport: camera, lights, table, grid and material values of
  * the editing view, then the soft shadows, the screen-space ambient occlusion, the bevel
- * and the PNG capture of the maquette preview, all taken from the render direction of
- * `docs/design.md`. Colors are not here: they are design tokens, read by
- * `scene-colors.ts`.
+ * and the PNG capture of the maquette preview. Colors are not here: they are design
+ * tokens, read by `scene-colors.ts`.
  */
 
 /** Vertical field of view of the camera, in degrees: a moderate lens with little distortion. */

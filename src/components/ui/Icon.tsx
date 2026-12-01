@@ -1,7 +1,7 @@
 /**
  * Icons drawn for Voxel Studio: inline SVG on a 20px grid, 1.5px rounded stroke, colored
  * by the text color of their parent. Exposes the `Icon` component and the `IconName` list.
- * No icon library and no icon taken from another product (see docs/design.md).
+ * No icon library and no icon taken from another product.
  */
 import type { ReactElement } from 'react';
 

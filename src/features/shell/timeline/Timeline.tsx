@@ -34,7 +34,7 @@ const SPEED_OPTIONS: readonly SelectOption[] = PLAYBACK_SPEEDS.map((speed) => ({
   label: `${String(speed).replace('.', ',')}×`,
 }));
 
-/** Help of a new scene, under the single empty step (design.md, timeline). */
+/** Help of a new scene, under the single empty step. */
 const EMPTY_SCENE_HELP =
   "Posez des voxels : ils appartiennent à l'étape 1. N passe à l'étape suivante.";
 

@@ -10,7 +10,10 @@ import { Icon, type IconName } from './Icon';
 import { Tooltip, type TooltipPlacement } from './Tooltip';
 import './button.css';
 
-/** Look of a button; see docs/design.md, component `Button`. */
+/**
+ * Look of a button: `primary` is filled with the accent color, `secondary` has a strong
+ * border, `ghost` has no border, `danger` has the border and text of the danger color.
+ */
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
 
 /**

@@ -49,7 +49,7 @@ const EXPORT_ACTIONS: readonly FileActionId[] = ['exportGlb', 'exportVox'];
 
 /**
  * Shows the name of the scene being edited and whether it has changes not saved in a
- * project file: a colored dot with its text, never the color alone (design.md). From
+ * project file: a colored dot with its text, never the color alone. From
  * 1280 to 1599px of window width, where the buttons show their labels and the bar is
  * full (from 1440px with the label of the preview switch too), "Modifications non
  * enregistrées" is displayed as "Non enregistré".

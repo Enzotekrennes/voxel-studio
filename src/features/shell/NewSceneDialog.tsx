@@ -45,7 +45,7 @@ interface AxisInput {
   readonly unreadable: boolean;
 }
 
-/** Fields of the dialog, labelled as in design.md (Y is the height). */
+/** Size fields of the dialog, one per axis, with their labels (Y is the height). */
 const AXES: readonly { readonly axis: Axis; readonly label: string }[] = [
   { axis: 'x', label: 'Largeur (X)' },
   { axis: 'y', label: 'Hauteur (Y)' },

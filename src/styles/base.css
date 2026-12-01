@@ -26,7 +26,7 @@ select {
   color: inherit;
 }
 
-/* Keyboard focus only: a mouse click does not draw the ring (design.md, common states). */
+/* Keyboard focus only: a mouse click does not draw the ring. */
 :focus {
   outline: none;
 }
