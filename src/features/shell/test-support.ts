@@ -12,7 +12,10 @@ import { vi } from 'vitest';
  *
  * @param wide - Whether every `min-width` query matches (a window of 1024px and more).
  * @remarks Replaces globals and prototype methods; call `vi.unstubAllGlobals()` after
- *   the test to restore `matchMedia`. The dialog methods stay installed (harmless).
+ *   the test to restore `matchMedia`, in an `afterEach` hook at the top level of the
+ *   test file: the rendered components, which may still subscribe to the window width
+ *   while they are unmounted, are gone by then (see `vitest.setup.ts`). The dialog
+ *   methods stay installed (harmless).
  */
 export function stubBrowser(wide: boolean): void {
   vi.stubGlobal('matchMedia', (query: string) => ({

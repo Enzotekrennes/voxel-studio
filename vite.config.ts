@@ -136,6 +136,12 @@ export default defineConfig(({ mode }) => {
       setupFiles: ['./vitest.setup.ts'],
       // Unit tests live next to the code; `e2e/` belongs to Playwright.
       include: ['src/**/*.test.{ts,tsx}'],
+      // "After" hooks run in the order they are declared instead of the reverse (the
+      // default). The setup file declares its hook first: the components a test rendered
+      // are unmounted before the top-level hooks of the test file restore the globals,
+      // mocks and timers the test replaced, which those components may still call while
+      // unmounting.
+      sequence: { hooks: 'list' },
     },
   };
 });
