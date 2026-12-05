@@ -79,8 +79,9 @@ The editor is tuned to stay fluid up to about 200,000 voxels. Beyond that:
 ## Documentation
 
 - This documentation is not available offline.
-- Its "page not found" page will probably not be served by GitHub Pages under `docs/`;
-  this is not tested.
+- Its "page not found" page is not served by GitHub Pages: on the published site, an
+  unknown address under `/docs/` receives the generic 404 page of GitHub Pages, not the
+  one of the documentation.
 - It is not verified in Firefox nor at phone width.
 
 ## Tests
@@ -104,12 +105,18 @@ The editor is tuned to stay fluid up to about 200,000 voxels. Beyond that:
 
 - The main bundle weighs about 1 MB.
 - The browser sources see the Node.js types (`tsconfig.json`).
-- On 2026-12-05, `pnpm audit` at the root reports 8 advisories (1 critical, 2 high,
-  5 moderate), all in development dependencies that are absent from the published site;
-  `pnpm audit --prod` reports no known vulnerability. The three most severe concern
-  `cross-spawn` (command injection on Windows when batch files are launched), brought in
-  by the lint and build tooling; the others concern `minimatch`, `glob` and `terser`.
-- On the same date, `pnpm audit` in `documentation/` reports 2 moderate advisories, in the
-  build tooling only.
+- On 2026-12-05, after an update of the lint and build tooling, `pnpm audit` at the root
+  reports 4 advisories, all moderate and all on one path: `vite-plugin-pwa` →
+  `workbox-build` → `glob` 11 (and its `minimatch` 10). These are build tools, absent from
+  the published site; `pnpm audit --prod` reports no known vulnerability. The advisories
+  on `cross-spawn` (including the critical one) and on `terser` are resolved.
+- These 4 advisories remain because `vite-plugin-pwa` 2.0.0 and `workbox-build` 7.4.1 are
+  the latest published versions and `workbox-build` asks for `glob` 11, while the fixes
+  only exist from `glob` 14.0.6 and `minimatch` 11. Forcing those versions would impose a
+  major version jump on a tool that does not declare it. They will close with a plain
+  update once `workbox-build` moves to `glob` 14.
+- On the same date, `pnpm audit` in `documentation/` still reports 2 moderate advisories
+  (`minimatch` 10, asked for by `typedoc` 0.28.20, the latest published version), in the
+  build tooling only, for the same reason.
 - These figures change over time: run `pnpm audit` and `pnpm audit --prod` again to check
   them.

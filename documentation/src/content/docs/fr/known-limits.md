@@ -86,8 +86,9 @@ L'éditeur est réglé pour rester fluide jusqu'à environ 200 000 voxels. Au-de
 ## Documentation
 
 - Cette documentation n'est pas disponible hors ligne.
-- Sa page « page introuvable » ne sera sans doute pas servie par GitHub Pages sous
-  `docs/` ; ce n'est pas testé.
+- Sa page « page introuvable » n'est pas servie par GitHub Pages : sur le site publié,
+  une adresse inconnue sous `/docs/` reçoit la page 404 générique de GitHub Pages, pas
+  celle de la documentation.
 - Elle n'est pas vérifiée sous Firefox ni en largeur de téléphone.
 
 ## Tests
@@ -112,13 +113,18 @@ L'éditeur est réglé pour rester fluide jusqu'à environ 200 000 voxels. Au-de
 
 - Le bundle principal pèse environ 1 Mo.
 - Les sources du navigateur voient les types Node.js (`tsconfig.json`).
-- Au 2026-12-05, `pnpm audit` à la racine signale 8 avis (1 critique, 2 élevés,
-  5 modérés), tous dans des dépendances de développement absentes du site publié ;
-  `pnpm audit --prod` ne signale aucune vulnérabilité connue. Les trois plus graves
-  concernent `cross-spawn` (injection de commande sous Windows au lancement de fichiers
-  batch), amené par l'outillage de lint et de build ; les autres concernent `minimatch`,
-  `glob` et `terser`.
-- À la même date, `pnpm audit` dans `documentation/` signale 2 avis modérés, dans
-  l'outillage de build seulement.
+- Au 2026-12-05, après une mise à jour de l'outillage de lint et de build, `pnpm audit` à
+  la racine signale 4 avis, tous modérés et tous sur un seul chemin : `vite-plugin-pwa` →
+  `workbox-build` → `glob` 11 (et son `minimatch` 10). Ce sont des outils de build,
+  absents du site publié ; `pnpm audit --prod` ne signale aucune vulnérabilité connue.
+  Les avis sur `cross-spawn` (dont le critique) et sur `terser` sont résorbés.
+- Ces 4 avis restent parce que `vite-plugin-pwa` 2.0.0 et `workbox-build` 7.4.1 sont les
+  dernières versions publiées et que `workbox-build` demande `glob` 11, alors que les
+  correctifs existent seulement à partir de `glob` 14.0.6 et `minimatch` 11. Forcer ces
+  versions imposerait un saut de version majeure à un outil qui ne le déclare pas. Ils se
+  fermeront par simple mise à jour quand `workbox-build` passera à `glob` 14.
+- À la même date, `pnpm audit` dans `documentation/` signale toujours 2 avis modérés
+  (`minimatch` 10, demandé par `typedoc` 0.28.20, dernière version publiée), dans
+  l'outillage de build seulement, pour la même raison.
 - Ces chiffres changent avec le temps : relancez `pnpm audit` et `pnpm audit --prod` pour
   les revérifier.

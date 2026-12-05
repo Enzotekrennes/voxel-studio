@@ -147,6 +147,7 @@ languages.
 | timers                  | minuteries                       |                                           |
 | advisory                | avis                             | One entry of `pnpm audit`                 |
 | development dependency  | dépendance de développement      |                                           |
+| major version           | version majeure                  |                                           |
 | tooling                 | outillage                        |                                           |
 | performance run         | mesure de performance            |                                           |
 | reference               | référence                        |                                           |
