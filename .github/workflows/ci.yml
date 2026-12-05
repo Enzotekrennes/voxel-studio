@@ -1,0 +1,89 @@
+# Checks every push to main and every pull request: lint, types, unit tests and build of
+# the editor, then the translations and the build of the documentation site. It publishes
+# nothing: the deployment is a workflow of its own, deploy-pages.yml, started by hand.
+#
+# The browser tests (pnpm e2e, pnpm perf) and the tests of the Blender script are left
+# out on purpose. The first are sensitive to the load of the machine they run on, the
+# second need Blender: a check that fails now and then for reasons unrelated to the
+# change would be worse than no check. Run them on a development machine before a
+# release.
+#
+# A status badge is addressed by the name of this file and shows the name of the
+# workflow: a README that carries one changes with either of them.
+#
+# Every action is pinned to the full hash of a commit: a tag can be moved to other code
+# after the fact, a commit cannot. The comment at the end of each "uses" line gives the
+# release that commit belongs to; update the hash and the comment together, here and in
+# deploy-pages.yml, which uses the same actions at the same commits.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Reading the code is enough to check and build it.
+permissions:
+  contents: read
+
+# One run at a time for a branch or a pull request: a newer push makes the run in
+# progress pointless, so it is cancelled.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check and build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # No git command runs after the checkout: do not keep the token around.
+          persist-credentials: false
+
+      # No version is given here: the action installs the exact pnpm named by the
+      # "packageManager" field of package.json, the one the lockfile is maintained with.
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Install Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          # Exact version the project is developed and tested with.
+          node-version: 24.14.1
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Check types
+        run: pnpm typecheck
+
+      - name: Run unit tests
+        run: pnpm test
+
+      # Built for the root of a site, the default: the base path of the published site
+      # only matters to the deployment.
+      - name: Build the editor
+        run: pnpm build
+
+      # The documentation is a project of its own in documentation/, with its own
+      # lockfile. Its TypeScript reference is generated from src/, with the dependencies
+      # of the editor installed above.
+      - name: Install the dependencies of the documentation
+        working-directory: documentation
+        run: pnpm install --frozen-lockfile
+
+      # A French page that no longer matches its English source fails the run.
+      - name: Check the translations of the documentation
+        working-directory: documentation
+        run: pnpm check:translations
+
+      # The build stops on a broken link between pages.
+      - name: Build the documentation
+        working-directory: documentation
+        run: pnpm build

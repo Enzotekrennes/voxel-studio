@@ -8,9 +8,10 @@
  * unavailable). The other tests push further: every request stays on the host of the
  * application, the precache holds exactly the files of the build, a real second build
  * published at the same address waits for the user, an invalid `BASE_PATH` stops the
- * build, the development server registers no service worker, and the deployment workflow
- * is read (never run). The last group re-checks, with the service worker blocked as in
- * the rest of the suite, that a change made right before leaving the page is kept.
+ * build, the development server registers no service worker, and the two workflows of
+ * the repository (deployment, continuous integration) are read (never run). The last
+ * group re-checks, with the service worker blocked as in the rest of the suite, that a
+ * change made right before leaving the page is kept.
  *
  * Two builds are served by the Playwright configuration: the main one at the root of
  * `E2E_PORT`, and the one made for "/voxel-studio/" on the next port. Both are used here
@@ -1070,6 +1071,86 @@ test('F10.11 the deployment workflow runs by hand only, with minimal permissions
   expect(code).toMatch(/^ {2}build:\s*$/m);
   expect(code).toMatch(/^ {2}deploy:\s*$/m);
   expect(code).toMatch(/needs: build/);
+});
+
+test('F10.11b the continuous integration workflow checks pushes to main and pull requests, read-only, and publishes nothing', async () => {
+  const text = await readFile('.github/workflows/ci.yml', 'utf8');
+  const code = text
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*#/.test(line))
+    .join('\n');
+
+  // The name a status badge of this workflow shows.
+  expect(code).toMatch(/^name: CI$/m);
+  // Triggers: pushes to main and pull requests, nothing else; in particular not
+  // pull_request_target, which would run the code of a fork with the rights of the
+  // repository.
+  const on = /^on:\s*\n((?:[ \t]+.*\n?|\n)*)/m.exec(code)?.[1] ?? '';
+  expect(
+    on.split('\n').flatMap((line) => (line.trim() === '' ? [] : [line.trim()])),
+  ).toEqual(['push:', 'branches: [main]', 'pull_request:']);
+  expect(code).not.toMatch(
+    /\b(pull_request_target|workflow_dispatch|schedule|workflow_run|release):/,
+  );
+  // A newer run of the same branch replaces the one in progress.
+  expect(code).toMatch(
+    /^concurrency:\s*\n\s+group: ci-\$\{\{ github\.ref \}\}\s*\n\s+cancel-in-progress: true\s*$/m,
+  );
+
+  // Permissions: reading the code, and nothing else anywhere in the file.
+  expect(code).toMatch(/^permissions:\s*\n\s+contents: read\s*$/m);
+  const grants = [...code.matchAll(/^\s+([a-z-]+): (read|write|none)\s*$/gm)].map(
+    (match) => `${match[1] ?? ''}: ${match[2] ?? ''}`,
+  );
+  expect([...new Set(grants)]).toEqual(['contents: read']);
+  expect(code).not.toContain('write-all');
+  expect(code).not.toMatch(/secrets\./);
+  expect(code).toMatch(/persist-credentials: false/);
+
+  // Every action is pinned to the full hash of a commit, with its release in a comment,
+  // and is one the deployment workflow already uses at that exact commit: the two files
+  // are updated together.
+  const deployment = await readFile('.github/workflows/deploy-pages.yml', 'utf8');
+  const references = [...code.matchAll(/uses:\s*(.*)$/gm)].map((match) => match[1] ?? '');
+  expect(references.map((reference) => reference.split('@')[0])).toEqual([
+    'actions/checkout',
+    'pnpm/action-setup',
+    'actions/setup-node',
+  ]);
+  for (const reference of references) {
+    expect(reference).toMatch(/^[a-z-]+\/[a-z-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/);
+    expect(deployment, reference).toContain(`uses: ${reference}\n`);
+  }
+
+  // The steps, in order: the checks of the editor, then those of the documentation from
+  // its own frozen lockfile. No browser test, no upload, no deployment, no variable.
+  const steps = code
+    .split(/^\s+- name: /m)
+    .slice(1)
+    .map((step) => {
+      const command =
+        /^\s+run: (.*)$/m.exec(step)?.[1] ??
+        /^\s+uses: ([^@\s]+)@/m.exec(step)?.[1] ??
+        '';
+      const directory = /^\s+working-directory: (.*)$/m.exec(step)?.[1];
+      return directory === undefined ? command : `${directory}: ${command}`;
+    });
+  expect(steps).toEqual([
+    'actions/checkout',
+    'pnpm/action-setup',
+    'actions/setup-node',
+    'pnpm install --frozen-lockfile',
+    'pnpm lint',
+    'pnpm typecheck',
+    'pnpm test',
+    'pnpm build',
+    'documentation: pnpm install --frozen-lockfile',
+    'documentation: pnpm check:translations',
+    'documentation: pnpm build',
+  ]);
+  expect(code).toMatch(/node-version: 24\.14\.1$/m);
+  expect(code).not.toMatch(/^\s+[A-Z][A-Z_]*: /m);
+  expect(text).not.toContain('\t');
 });
 
 test('F10.12 the service worker is not registered in the other tests of the suite (blocked by default)', async ({
