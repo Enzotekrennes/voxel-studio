@@ -4,6 +4,10 @@ A voxel editor that runs in the browser and remembers the order you built things
 Every voxel carries the number of the build step it was placed in. The `.glb` export keeps
 those steps, and a Blender script turns them into a construction animation.
 
+**[Try the editor](https://enzotekrennes.github.io/voxel-studio/)** ·
+**[Read the documentation](https://enzotekrennes.github.io/voxel-studio/docs/)** (English and
+French)
+
 ![The editor with a road cross-section built in twelve steps](.github/assets/editor.png)
 
 ![The same model rendered in Blender after the import script ran](.github/assets/blender-render.png)
@@ -126,7 +130,9 @@ the files it rejects.
 
 ## Documentation
 
-The documentation site, in English and in French, lives in `documentation/`: guides for the
+The documentation is published at
+<https://enzotekrennes.github.io/voxel-studio/docs/>. Its source, in English and in French,
+lives in `documentation/`: guides for the
 editor, the file formats and the Blender script, plus the API reference generated from the
 code. It has its own dependencies.
 
