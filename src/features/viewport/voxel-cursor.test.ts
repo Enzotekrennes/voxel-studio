@@ -160,9 +160,10 @@ test('draws every outline after the table layers, the previews and the mirror pl
   // the table, drawn later, would cover it.
   for (const outline of outlines) {
     expect(outline).toBeInstanceOf(LineSegments);
-    expect(((outline as LineSegments).material as LineBasicMaterial).transparent).toBe(
-      true,
-    );
+    // Narrows the type for the compiler; never taken, the line above fails the test first.
+    if (!(outline instanceof LineSegments)) continue;
+    // Built by createVoxelCursor with exactly this material type.
+    expect((outline.material as LineBasicMaterial).transparent).toBe(true);
     expect(outline.renderOrder).toBeGreaterThan(5);
   }
   for (const preview of previews) expect(preview.renderOrder).toBe(5);
