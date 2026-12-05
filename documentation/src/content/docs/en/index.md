@@ -10,7 +10,7 @@ construction animation.
 
 The editor is online: [Try the editor](https://enzotekrennes.github.io/voxel-studio/).
 
-![The editor with a road cross-section built in twelve steps: tool column on the left, 3D view in the middle, palette on the right, step timeline at the bottom](../../../../../.github/assets/editor.png)
+![Voxel Studio replaying a road cross-section on its timeline: the twelve build steps appear one by one, the camera orbits the finished model, then the maquette preview adds soft shadows and bevels](../../../../../.github/assets/editor.gif)
 
 ## What it does
 

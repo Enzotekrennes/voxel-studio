@@ -10,7 +10,7 @@ fait une animation de construction.
 
 L'éditeur est en ligne : [Essayer l'éditeur](https://enzotekrennes.github.io/voxel-studio/).
 
-![L'éditeur avec une coupe de route construite en douze étapes : barre d'outils à gauche, vue 3D au centre, palette à droite, frise des étapes en bas](../../../../../.github/assets/editor.png)
+![Voxel Studio rejoue une coupe de route sur sa frise : les douze étapes de construction apparaissent une à une, la caméra tourne autour du modèle terminé, puis l'aperçu maquette ajoute des ombres douces et des biseaux](../../../../../.github/assets/editor.gif)
 
 ## Ce qu'il fait
 
