@@ -1,0 +1,183 @@
+---
+/**
+ * Animated image that the visitor can pause and play again, for the pages of the site.
+ *
+ * The page is served with a still image and no visible control: without JavaScript
+ * nothing moves and nothing is offered that could not work. The script at the end of
+ * this file then shows a button and starts the animation, unless the visitor asked the
+ * system for reduced motion; the animation is then neither started nor downloaded until
+ * the button is pressed. Pausing shows the still image again, and playing starts the
+ * animation over: a browser cannot freeze an animated image on its current frame.
+ *
+ * Both files go through the image pipeline of Astro, so the animation is served as an
+ * animated WebP. The labels of the button come from the interface strings of the site
+ * (`src/content/i18n/`, keys `animatedImage.play` and `animatedImage.pause`).
+ *
+ * Usage, in an MDX page:
+ *
+ *   import AnimatedImage from '../../../components/AnimatedImage.astro';
+ *   import replay from '../../../assets/replay.gif';
+ *   import replayStill from '../../../assets/replay-still.png';
+ *
+ *   <AnimatedImage animation={replay} still={replayStill} alt="What the animation shows" />
+ */
+import type { ImageMetadata } from 'astro';
+import { Image, getImage } from 'astro:assets';
+
+interface Props {
+  /** Imported animated file (GIF). Converted to an animated WebP by the build. */
+  animation: ImageMetadata;
+  /**
+   * Imported still image shown before the animation starts and while it is paused. It
+   * must have the pixel size of the animation, so that nothing moves on the page when
+   * one replaces the other; a frame taken from the animation is the natural choice.
+   */
+  still: ImageMetadata;
+  /** Text alternative. It describes the whole animation, not only the still image. */
+  alt: string;
+}
+
+const { animation, still, alt } = Astro.props;
+const animated = await getImage({ src: animation });
+const playLabel = Astro.locals.t('animatedImage.play');
+const pauseLabel = Astro.locals.t('animatedImage.pause');
+---
+
+<div
+  class="animated-image"
+  data-animated-image
+  data-animation-src={animated.src}
+  data-play-label={playLabel}
+  data-pause-label={pauseLabel}
+>
+  <Image src={still} alt={alt} />
+  {/* `not-content` keeps the spacing Starlight gives to page content out of the button. */}
+  <div class="controls not-content">
+    <button type="button" hidden>
+      <svg class="play-icon" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M4 2.5v11l9-5.5z"></path>
+      </svg>
+      <svg class="pause-icon" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M3.5 2.5h3v11h-3zM9.5 2.5h3v11h-3z"></path>
+      </svg>
+      <span data-label>{playLabel}</span>
+    </button>
+  </div>
+</div>
+
+<style>
+  /*
+   * The row of the button keeps its height while the button is hidden, so that showing
+   * the button moves nothing on the page. 2.75rem is 44px, the smallest comfortable
+   * touch target. A flex row, not a line of text, so that the row is exactly as tall as
+   * the button whatever the button holds.
+   */
+  .controls {
+    display: flex;
+    margin-top: 0.5rem;
+    min-height: 2.75rem;
+  }
+
+  /* Without scripting the button never appears: its row would be an empty gap. */
+  @media (scripting: none) {
+    .controls {
+      display: none;
+    }
+  }
+
+  @media print {
+    .controls {
+      display: none;
+    }
+  }
+
+  button {
+    align-items: center;
+    background-color: var(--sl-color-bg);
+    border: 1px solid var(--sl-color-gray-3);
+    border-radius: 999rem;
+    color: var(--sl-color-white);
+    cursor: pointer;
+    display: inline-flex;
+    font: inherit;
+    font-size: var(--sl-text-sm);
+    gap: 0.5rem;
+    line-height: 1.2;
+    min-height: 2.75rem;
+    padding: 0 1rem;
+  }
+
+  /* `display` above would otherwise show the button despite its `hidden` attribute. */
+  button[hidden] {
+    display: none;
+  }
+
+  button:hover {
+    background-color: var(--sl-color-gray-6);
+  }
+
+  button:focus-visible {
+    outline: 2px solid var(--sl-color-text-accent);
+    outline-offset: 2px;
+  }
+
+  svg {
+    fill: currentColor;
+    flex-shrink: 0;
+    height: 1em;
+    width: 1em;
+  }
+
+  /* The icon shows the action of the button, like its label. */
+  .pause-icon,
+  [data-playing='true'] .play-icon {
+    display: none;
+  }
+
+  [data-playing='true'] .pause-icon {
+    display: block;
+  }
+</style>
+
+<script>
+  /** Media query that matches when the visitor asked the system for reduced motion. */
+  const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
+
+  /**
+   * Makes one animated image controllable: shows its button and starts the animation,
+   * unless the visitor asked for reduced motion.
+   *
+   * @param root - Element rendered by the component, with its `data-` attributes.
+   * @remarks Does nothing when the markup is incomplete: the still image stays, without
+   *   a button. Setting the address of the image is what downloads the animation.
+   */
+  function setUpAnimatedImage(root: HTMLElement): void {
+    const image = root.querySelector('img');
+    const button = root.querySelector('button');
+    const label = root.querySelector('[data-label]');
+    const { animationSrc, playLabel, pauseLabel } = root.dataset;
+    if (!image || !button || !label || !animationSrc || !playLabel || !pauseLabel) return;
+    const stillSrc = image.src;
+
+    /**
+     * Shows the animation or the still image, and makes the button offer the opposite.
+     *
+     * @param playing - `true` to play the animation from its start, `false` to pause.
+     */
+    const setPlaying = (playing: boolean): void => {
+      image.src = playing ? animationSrc : stillSrc;
+      label.textContent = playing ? pauseLabel : playLabel;
+      root.dataset.playing = String(playing);
+    };
+
+    button.addEventListener('click', () => {
+      setPlaying(root.dataset.playing !== 'true');
+    });
+    button.hidden = false;
+    setPlaying(!window.matchMedia(REDUCED_MOTION_QUERY).matches);
+  }
+
+  document
+    .querySelectorAll<HTMLElement>('[data-animated-image]')
+    .forEach(setUpAnimatedImage);
+</script>

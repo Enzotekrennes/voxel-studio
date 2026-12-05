@@ -3,6 +3,10 @@ title: Voxel Studio
 description: Un éditeur de voxels dans le navigateur, qui retient l'ordre de construction d'un modèle et l'exporte vers Blender sous forme d'animation de construction.
 ---
 
+import AnimatedImage from '../../../components/AnimatedImage.astro';
+import editorReplay from '../../../../../.github/assets/editor.gif';
+import editorReplayStill from '../../../../../.github/assets/editor-still.png';
+
 Voxel Studio est un éditeur de voxels qui fonctionne dans le navigateur et retient l'ordre
 dans lequel vous construisez. Chaque voxel porte le numéro de l'**étape de construction**
 où il a été posé. L'export `.glb` conserve ces étapes, et un script pour Blender 5.1 en
@@ -10,7 +14,11 @@ fait une animation de construction.
 
 L'éditeur est en ligne : [Essayer l'éditeur](https://enzotekrennes.github.io/voxel-studio/).
 
-![Voxel Studio rejoue une coupe de route sur sa frise : les douze étapes de construction apparaissent une à une, la caméra tourne autour du modèle terminé, puis l'aperçu maquette ajoute des ombres douces et des biseaux](../../../../../.github/assets/editor.gif)
+<AnimatedImage
+  animation={editorReplay}
+  still={editorReplayStill}
+  alt="Voxel Studio rejoue une coupe de route sur sa frise : les douze étapes de construction apparaissent une à une, la caméra tourne autour du modèle terminé, puis l'aperçu maquette ajoute des ombres douces et des biseaux"
+/>
 
 ## Ce qu'il fait
 

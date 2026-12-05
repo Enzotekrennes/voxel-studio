@@ -43,6 +43,8 @@ base-path-links.mjs    prefixes the links between pages with the base path
 config/griffe2md.toml  settings of the Python reference generator
 scripts/               generation of the Python reference, translation check
 glossary.md            English to French terms used by the translations
+src/components/        components used by the pages (MDX): pausable animated image
+src/content/i18n/      interface strings, one file per language
 src/content/docs/
   404.md               page for unknown addresses, in both languages
   en/                  English pages, written first

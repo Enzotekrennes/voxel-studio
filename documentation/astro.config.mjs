@@ -61,7 +61,8 @@ export default defineConfig({
   site: siteUrl,
   // Both languages live under their own prefix: the bare address opens the English home.
   redirects: { '/': `${basePath}en/` },
-  // The screenshots of the home page are those of the repository, one folder up.
+  // The images of the home page (the animated replay, its still frame and the Blender
+  // render) are those of the repository, one folder up, in `.github/assets/`.
   vite: { server: { fs: { allow: ['..'] } } },
   integrations: [
     basePathLinks(),

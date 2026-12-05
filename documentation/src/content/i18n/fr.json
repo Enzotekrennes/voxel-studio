@@ -1,3 +1,5 @@
 {
-  "i18n.untranslatedContent": "Cette page n'est disponible qu'en anglais : elle est générée à partir des commentaires du code."
+  "i18n.untranslatedContent": "Cette page n'est disponible qu'en anglais : elle est générée à partir des commentaires du code.",
+  "animatedImage.play": "Lancer l'animation",
+  "animatedImage.pause": "Mettre l'animation en pause"
 }

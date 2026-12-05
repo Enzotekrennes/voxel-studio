@@ -3,6 +3,10 @@ title: Voxel Studio
 description: A voxel editor that runs in the browser, remembers the order a model was built in and exports it to Blender as a construction animation.
 ---
 
+import AnimatedImage from '../../../components/AnimatedImage.astro';
+import editorReplay from '../../../../../.github/assets/editor.gif';
+import editorReplayStill from '../../../../../.github/assets/editor-still.png';
+
 Voxel Studio is a voxel editor that runs in the browser and remembers the order you built
 things in. Every voxel carries the number of the **build step** it was placed in. The
 `.glb` export keeps those steps, and a script for Blender 5.1 turns them into a
@@ -10,7 +14,11 @@ construction animation.
 
 The editor is online: [Try the editor](https://enzotekrennes.github.io/voxel-studio/).
 
-![Voxel Studio replaying a road cross-section on its timeline: the twelve build steps appear one by one, the camera orbits the finished model, then the maquette preview adds soft shadows and bevels](../../../../../.github/assets/editor.gif)
+<AnimatedImage
+  animation={editorReplay}
+  still={editorReplayStill}
+  alt="Voxel Studio replaying a road cross-section on its timeline: the twelve build steps appear one by one, the camera orbits the finished model, then the maquette preview adds soft shadows and bevels"
+/>
 
 ## What it does
 
