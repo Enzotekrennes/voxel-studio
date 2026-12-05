@@ -8,6 +8,8 @@ things in. Every voxel carries the number of the **build step** it was placed in
 `.glb` export keeps those steps, and a script for Blender 5.1 turns them into a
 construction animation.
 
+The editor is online: [Try the editor](https://enzotekrennes.github.io/voxel-studio/).
+
 ![The editor with a road cross-section built in twelve steps: tool column on the left, 3D view in the middle, palette on the right, step timeline at the bottom](../../../../../.github/assets/editor.png)
 
 ## What it does
@@ -45,13 +47,14 @@ appear on screen ("Exporter", "Aperçu maquette", "Étape suivante").
 
 ## Where to go next
 
-| You want to                                 | Read                                                        |
-| ------------------------------------------- | ----------------------------------------------------------- |
-| Run the editor on your machine              | [Getting started](/en/getting-started/)                     |
-| Learn the tools, the palette and the camera | [Tour of the editor](/en/guides/editor/)                    |
-| Understand build steps and the replay       | [Build steps and replay](/en/guides/build-steps/)           |
-| Save, import and export                     | [Files](/en/guides/files/)                                  |
-| Get the construction animation in Blender   | [From the editor to Blender](/en/guides/blender/)           |
-| Publish the editor                          | [Deployment](/en/deployment/)                               |
-| Change the code                             | [Architecture](/en/architecture/) and [Tests](/en/testing/) |
-| Know what is not covered                    | [Known limits](/en/known-limits/)                           |
+| You want to                                 | Read                                                            |
+| ------------------------------------------- | --------------------------------------------------------------- |
+| Use the editor without installing anything  | [Try the editor](https://enzotekrennes.github.io/voxel-studio/) |
+| Run the editor on your machine              | [Getting started](/en/getting-started/)                         |
+| Learn the tools, the palette and the camera | [Tour of the editor](/en/guides/editor/)                        |
+| Understand build steps and the replay       | [Build steps and replay](/en/guides/build-steps/)               |
+| Save, import and export                     | [Files](/en/guides/files/)                                      |
+| Get the construction animation in Blender   | [From the editor to Blender](/en/guides/blender/)               |
+| Publish the editor                          | [Deployment](/en/deployment/)                                   |
+| Change the code                             | [Architecture](/en/architecture/) and [Tests](/en/testing/)     |
+| Know what is not covered                    | [Known limits](/en/known-limits/)                               |

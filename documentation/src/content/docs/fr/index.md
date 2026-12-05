@@ -8,6 +8,8 @@ dans lequel vous construisez. Chaque voxel porte le numéro de l'**étape de con
 où il a été posé. L'export `.glb` conserve ces étapes, et un script pour Blender 5.1 en
 fait une animation de construction.
 
+L'éditeur est en ligne : [Essayer l'éditeur](https://enzotekrennes.github.io/voxel-studio/).
+
 ![L'éditeur avec une coupe de route construite en douze étapes : barre d'outils à gauche, vue 3D au centre, palette à droite, frise des étapes en bas](../../../../../.github/assets/editor.png)
 
 ## Ce qu'il fait
@@ -46,13 +48,14 @@ qu'ils s'affichent (« Exporter », « Aperçu maquette », « Étape suivante �
 
 ## Par où continuer
 
-| Vous voulez                                      | Lisez                                                          |
-| ------------------------------------------------ | -------------------------------------------------------------- |
-| Lancer l'éditeur sur votre machine               | [Démarrage](/fr/getting-started/)                              |
-| Découvrir les outils, la palette et la caméra    | [Visite de l'éditeur](/fr/guides/editor/)                      |
-| Comprendre les étapes et la relecture            | [Étapes de construction et relecture](/fr/guides/build-steps/) |
-| Enregistrer, importer et exporter                | [Fichiers](/fr/guides/files/)                                  |
-| Obtenir l'animation de construction dans Blender | [De l'éditeur à Blender](/fr/guides/blender/)                  |
-| Publier l'éditeur                                | [Déploiement](/fr/deployment/)                                 |
-| Modifier le code                                 | [Architecture](/fr/architecture/) et [Tests](/fr/testing/)     |
-| Savoir ce qui n'est pas couvert                  | [Limites connues](/fr/known-limits/)                           |
+| Vous voulez                                      | Lisez                                                              |
+| ------------------------------------------------ | ------------------------------------------------------------------ |
+| Utiliser l'éditeur sans rien installer           | [Essayer l'éditeur](https://enzotekrennes.github.io/voxel-studio/) |
+| Lancer l'éditeur sur votre machine               | [Démarrage](/fr/getting-started/)                                  |
+| Découvrir les outils, la palette et la caméra    | [Visite de l'éditeur](/fr/guides/editor/)                          |
+| Comprendre les étapes et la relecture            | [Étapes de construction et relecture](/fr/guides/build-steps/)     |
+| Enregistrer, importer et exporter                | [Fichiers](/fr/guides/files/)                                      |
+| Obtenir l'animation de construction dans Blender | [De l'éditeur à Blender](/fr/guides/blender/)                      |
+| Publier l'éditeur                                | [Déploiement](/fr/deployment/)                                     |
+| Modifier le code                                 | [Architecture](/fr/architecture/) et [Tests](/fr/testing/)         |
+| Savoir ce qui n'est pas couvert                  | [Limites connues](/fr/known-limits/)                               |

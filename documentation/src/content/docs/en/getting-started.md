@@ -6,6 +6,9 @@ description: Install the dependencies, run the editor locally, build the static 
 The editor is a static single-page site built with Vite. There is no server and no
 database to set up.
 
+To use the editor without installing anything, open the published one:
+[Try the editor](https://enzotekrennes.github.io/voxel-studio/).
+
 ## Requirements
 
 - [Node.js](https://nodejs.org/) 24

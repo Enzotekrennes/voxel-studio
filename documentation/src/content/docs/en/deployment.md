@@ -34,6 +34,10 @@ GitHub Pages". It builds the editor and this documentation and publishes both as
 site: the editor at `/<repository>/`, the documentation at `/<repository>/docs/`. It
 never runs on its own: a push deploys nothing.
 
+This project is published that way: the editor at
+<https://enzotekrennes.github.io/voxel-studio/>, this documentation at
+<https://enzotekrennes.github.io/voxel-studio/docs/>.
+
 ### First publication
 
 1. In the repository on GitHub, set `Settings > Pages > Source` to "GitHub Actions".

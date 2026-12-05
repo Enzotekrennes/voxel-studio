@@ -34,6 +34,13 @@ Les tests unitaires vivent à côté du code qu'ils testent, dans `src/**/*.test
 `*.test.tsx`. Ils couvrent les règles de l'éditeur : outils, symétrie, étapes, formats de
 fichier, sauvegarde automatique, taille d'une capture.
 
+Les composants rendus par un test sont démontés après chaque test, avant les hooks
+`afterEach` écrits au premier niveau du fichier de test : les globales, les mocks et les
+minuteries que le test a remplacés sont encore en place pendant le démontage
+(`sequence: { hooks: 'list' }` dans `vite.config.ts`, expliqué en tête de
+`vitest.setup.ts`). Un `afterEach` écrit dans un `describe` s'exécute toujours avant le
+démontage : n'y restaurez rien qu'un composant monté appelle.
+
 ## Tests navigateur
 
 Les tests navigateur pilotent Chromium sur le build de production : ils exercent donc ce

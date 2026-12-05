@@ -68,7 +68,9 @@ The editor is tuned to stay fluid up to about 200,000 voxels. Beyond that:
 
 ## Publication
 
-- The GitHub Pages workflow has never been run.
+- The reload with the network cut has not been tried on the published site. The
+  automatic browser tests cover it on the same base path, not on the real site.
+- The published editor has only been opened in Chromium.
 - A session that is open learns about a new version only when the page is reloaded.
 - Every site of one GitHub account shares the storage and the offline cache of the
   editor: see
@@ -94,10 +96,20 @@ The editor is tuned to stay fluid up to about 200,000 voxels. Beyond that:
 - Under very heavy load (56 test processes in parallel instead of the default 8), two
   acceptance tests of the first feature (`e2e/acceptance-f1.spec.ts`) go over their time
   limit of 30 s. This has never been seen with the default setting.
+- In the unit tests, an `afterEach` written inside a `describe` runs before the rendered
+  components are unmounted: see
+  [Lint, types and unit tests](/en/testing/#lint-types-and-unit-tests).
 
 ## Technical
 
 - The main bundle weighs about 1 MB.
 - The browser sources see the Node.js types (`tsconfig.json`).
-- `pnpm audit` reports 3 advisories, all in development dependencies that are absent from
-  the published site.
+- On 2026-12-05, `pnpm audit` at the root reports 8 advisories (1 critical, 2 high,
+  5 moderate), all in development dependencies that are absent from the published site;
+  `pnpm audit --prod` reports no known vulnerability. The three most severe concern
+  `cross-spawn` (command injection on Windows when batch files are launched), brought in
+  by the lint and build tooling; the others concern `minimatch`, `glob` and `terser`.
+- On the same date, `pnpm audit` in `documentation/` reports 2 moderate advisories, in the
+  build tooling only.
+- These figures change over time: run `pnpm audit` and `pnpm audit --prod` again to check
+  them.

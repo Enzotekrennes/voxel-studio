@@ -33,6 +33,13 @@ Unit tests live next to the code they test, in `src/**/*.test.ts` and `*.test.ts
 cover the rules of the editor: tools, symmetry, steps, file formats, automatic save, the
 size of a capture.
 
+The components a test rendered are unmounted after each test, before the `afterEach`
+hooks written at the top level of the test file run: the globals, mocks and timers the
+test replaced are still in place while the components unmount
+(`sequence: { hooks: 'list' }` in `vite.config.ts`, explained at the top of
+`vitest.setup.ts`). An `afterEach` written inside a `describe` still runs before the
+unmount: restore there nothing a mounted component calls.
+
 ## Browser tests
 
 The browser tests drive Chromium against the production build, so they exercise what is

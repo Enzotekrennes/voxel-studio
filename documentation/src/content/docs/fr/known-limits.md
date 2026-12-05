@@ -74,7 +74,9 @@ L'éditeur est réglé pour rester fluide jusqu'à environ 200 000 voxels. Au-de
 
 ## Publication
 
-- Le workflow GitHub Pages n'a jamais été exécuté.
+- Le rechargement réseau coupé n'a pas été essayé sur le site publié. Les tests
+  navigateur automatiques le couvrent sur le même chemin de base, pas sur le site réel.
+- L'éditeur publié n'a été ouvert que sous Chromium.
 - Une session ouverte n'apprend l'existence d'une nouvelle version qu'au rechargement de
   la page.
 - Tous les sites d'un même compte GitHub partagent le stockage et le cache hors ligne de
@@ -102,10 +104,21 @@ L'éditeur est réglé pour rester fluide jusqu'à environ 200 000 voxels. Au-de
 - Sous très forte charge (56 processus de test en parallèle au lieu des 8 par défaut),
   deux tests d'acceptation de la première fonctionnalité (`e2e/acceptance-f1.spec.ts`)
   dépassent leur délai de 30 s. Cela n'a jamais été vu avec le réglage par défaut.
+- Dans les tests unitaires, un `afterEach` écrit dans un `describe` s'exécute avant le
+  démontage des composants rendus : voir
+  [Lint, types et tests unitaires](/fr/testing/#lint-types-et-tests-unitaires).
 
 ## Technique
 
 - Le bundle principal pèse environ 1 Mo.
 - Les sources du navigateur voient les types Node.js (`tsconfig.json`).
-- `pnpm audit` signale 3 avis, tous dans des dépendances de développement absentes du
-  site publié.
+- Au 2026-12-05, `pnpm audit` à la racine signale 8 avis (1 critique, 2 élevés,
+  5 modérés), tous dans des dépendances de développement absentes du site publié ;
+  `pnpm audit --prod` ne signale aucune vulnérabilité connue. Les trois plus graves
+  concernent `cross-spawn` (injection de commande sous Windows au lancement de fichiers
+  batch), amené par l'outillage de lint et de build ; les autres concernent `minimatch`,
+  `glob` et `terser`.
+- À la même date, `pnpm audit` dans `documentation/` signale 2 avis modérés, dans
+  l'outillage de build seulement.
+- Ces chiffres changent avec le temps : relancez `pnpm audit` et `pnpm audit --prod` pour
+  les revérifier.

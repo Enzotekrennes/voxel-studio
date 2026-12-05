@@ -140,6 +140,14 @@ languages.
 | unit tests              | tests unitaires                  |                                           |
 | browser tests           | tests navigateur                 |                                           |
 | acceptance tests        | tests d'acceptation              |                                           |
+| to unmount              | démonter                         | A rendered component; noun: "démontage"   |
+| hook (of a test)        | hook                             | Kept in English (`afterEach`)             |
+| globals                 | globales                         | Global variables a test replaces          |
+| mock                    | mock                             | Kept in English                           |
+| timers                  | minuteries                       |                                           |
+| advisory                | avis                             | One entry of `pnpm audit`                 |
+| development dependency  | dépendance de développement      |                                           |
+| tooling                 | outillage                        |                                           |
 | performance run         | mesure de performance            |                                           |
 | reference               | référence                        |                                           |
 | known limits            | limites connues                  |                                           |

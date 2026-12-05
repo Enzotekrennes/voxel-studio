@@ -6,6 +6,9 @@ description: Installer les dépendances, lancer l'éditeur en local, construire 
 L'éditeur est un site statique d'une seule page, construit avec Vite. Il n'y a ni serveur
 ni base de données à mettre en place.
 
+Pour utiliser l'éditeur sans rien installer, ouvrez celui qui est publié :
+[Essayer l'éditeur](https://enzotekrennes.github.io/voxel-studio/).
+
 ## Prérequis
 
 - [Node.js](https://nodejs.org/) 24

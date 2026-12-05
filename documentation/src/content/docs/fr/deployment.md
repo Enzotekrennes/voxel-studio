@@ -35,6 +35,10 @@ GitHub Pages ». Il construit l'éditeur et cette documentation et publie les de
 seul site : l'éditeur à `/<repository>/`, la documentation à `/<repository>/docs/`. Il ne
 se lance jamais seul : un push ne déploie rien.
 
+Ce projet est publié ainsi : l'éditeur à
+<https://enzotekrennes.github.io/voxel-studio/>, cette documentation à
+<https://enzotekrennes.github.io/voxel-studio/docs/>.
+
 ### Première publication
 
 1. Dans le dépôt sur GitHub, réglez `Settings > Pages > Source` sur « GitHub Actions ».
