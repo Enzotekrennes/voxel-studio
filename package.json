@@ -4,7 +4,7 @@
   "description": "Browser voxel editor that keeps the build order of a model and exports it to Blender.",
   "private": true,
   "license": "MIT",
-  "author": "Enzo",
+  "author": "Enzo Monnier",
   "type": "module",
   "packageManager": "pnpm@12.15.0",
   "scripts": {
