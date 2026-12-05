@@ -127,6 +127,11 @@ languages.
 | Content Security Policy | politique de sécurité du contenu |                                           |
 | service worker          | service worker                   | Kept in English                           |
 | workflow                | workflow                         | Kept in English                           |
+| CI workflow             | workflow CI                      | "CI" is the name of the workflow          |
+| push (to a branch)      | envoi                            | Verb: "envoyer"                           |
+| pull request            | pull request                     | Kept in English                           |
+| development machine     | machine de développement         |                                           |
+| run (of a workflow)     | exécution                        |                                           |
 | build                   | build                            | Kept in English                           |
 | development server      | serveur de développement         |                                           |
 | environment variable    | variable d'environnement         |                                           |

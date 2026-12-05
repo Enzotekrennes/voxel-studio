@@ -4,8 +4,10 @@ description: Les vérifications du projet et comment les lancer - lint, types, t
 ---
 
 Le projet a quatre sortes de vérifications. Les trois premières prennent quelques
-secondes et sont celles que le workflow de déploiement lance sur l'éditeur avant de
-publier.
+secondes et sont celles qui tournent sur GitHub : le workflow CI les lance à chaque envoi
+sur `main` et sur chaque pull request, et le workflow de déploiement les lance sur
+l'éditeur avant de publier. Les autres ne tournent que sur une machine de développement :
+voir [Ce qui est vérifié automatiquement](#ce-qui-est-vérifié-automatiquement).
 
 | Vérification          | Commande                                        | Ce qu'elle couvre                                                          |
 | --------------------- | ----------------------------------------------- | -------------------------------------------------------------------------- |
@@ -15,6 +17,25 @@ publier.
 | Tests navigateur      | `pnpm e2e`                                      | Playwright et Chromium, sur le build de production                         |
 | Mesure de performance | `pnpm perf`                                     | Mesures sur une scène de 200 000 voxels                                    |
 | Script Blender        | `blender --background --python blender/tests/…` | Le script d'import, lancé dans Blender 5.1                                 |
+
+## Ce qui est vérifié automatiquement
+
+Le dépôt contient deux workflows, dans `.github/workflows/` :
+
+| Workflow                                             | Démarre                                              | Ce qu'il lance                                                                                                                               |
+| ---------------------------------------------------- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ci.yml`, nommé « CI »                               | À chaque envoi sur `main` et sur chaque pull request | `pnpm lint`, `pnpm typecheck`, `pnpm test` et `pnpm build` à la racine, puis `pnpm check:translations` et `pnpm build` dans `documentation/` |
+| `deploy-pages.yml`, nommé « Deploy to GitHub Pages » | À la main uniquement                                 | Les mêmes commandes, puis la publication : voir [Déploiement](/fr/deployment/#ce-que-fait-le-workflow)                                       |
+
+Le workflow CI ne publie rien, et ses permissions se limitent à la lecture du code. Les
+deux workflows installent les dépendances avec `pnpm install --frozen-lockfile`, et une
+étape en échec arrête l'exécution.
+
+Aucun des deux workflows ne lance les tests navigateur, la mesure de performance, les
+tests du script Blender ni les vérifications Ruff de son code Python. Les tests navigateur
+et la mesure de performance sont sensibles à la charge de la machine sur laquelle ils
+tournent, et les tests du script Blender ont besoin de Blender : lancez-les sur une
+machine de développement avant une publication.
 
 ## Lint, types et tests unitaires
 
@@ -144,5 +165,6 @@ pnpm check:translations
 La seconde commande vérifie que les pages anglaises et françaises correspondent : mêmes
 pages, mêmes titres de section dans le même ordre, mêmes blocs de code.
 
-Le workflow de déploiement lance les deux, après les vérifications de l'éditeur : si l'une
-échoue, rien n'est publié.
+Le workflow CI et le workflow de déploiement lancent tous deux ces deux commandes, après
+les vérifications de l'éditeur. Dans le workflow de déploiement, si l'une échoue, rien
+n'est publié.

@@ -33,7 +33,9 @@ commence par `/`.
 Le dépôt contient un workflow, `.github/workflows/deploy-pages.yml`, nommé « Deploy to
 GitHub Pages ». Il construit l'éditeur et cette documentation et publie les deux comme un
 seul site : l'éditeur à `/<repository>/`, la documentation à `/<repository>/docs/`. Il ne
-se lance jamais seul : un push ne déploie rien.
+se lance jamais seul : un envoi ne déploie rien. Un envoi sur `main` lance seulement le
+workflow CI, qui vérifie le code et ne publie rien : voir
+[Ce qui est vérifié automatiquement](/fr/testing/#ce-qui-est-vérifié-automatiquement).
 
 Ce projet est publié ainsi : l'éditeur à
 <https://enzotekrennes.github.io/voxel-studio/>, cette documentation à

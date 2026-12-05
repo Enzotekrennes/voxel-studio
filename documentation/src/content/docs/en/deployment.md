@@ -32,7 +32,9 @@ set it in a `.env` file instead: the shell rewrites a variable that starts with 
 The repository carries a workflow, `.github/workflows/deploy-pages.yml`, named "Deploy to
 GitHub Pages". It builds the editor and this documentation and publishes both as one
 site: the editor at `/<repository>/`, the documentation at `/<repository>/docs/`. It
-never runs on its own: a push deploys nothing.
+never runs on its own: a push deploys nothing. A push to `main` only starts the CI
+workflow, which checks the code and publishes nothing: see
+[What is checked automatically](/en/testing/#what-is-checked-automatically).
 
 This project is published that way: the editor at
 <https://enzotekrennes.github.io/voxel-studio/>, this documentation at

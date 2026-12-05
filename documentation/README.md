@@ -18,7 +18,9 @@ Run them from this folder. The dependencies of the root project must be installe
 | `pnpm check:translations` | Checks that English and French pages match: same pages, same headings, same code blocks           |
 | `pnpm docs:api`           | Regenerates the reference page of the Blender script; needs [uv](https://docs.astral.sh/uv/)      |
 
-The build fails when a link between pages is broken.
+The build fails when a link between pages is broken. The CI workflow
+(`../.github/workflows/ci.yml`) runs `pnpm check:translations` and `pnpm build` on every
+push to `main` and on every pull request.
 
 ## Environment variables
 

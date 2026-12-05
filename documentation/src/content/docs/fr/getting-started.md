@@ -83,9 +83,10 @@ pnpm typecheck
 pnpm test
 ```
 
-Ces trois commandes sont aussi lancées par le workflow de déploiement avant de publier.
+Ces trois commandes sont aussi lancées sur GitHub : par le workflow CI à chaque envoi sur
+`main` et sur chaque pull request, et par le workflow de déploiement avant de publier.
 [Tests](/fr/testing/) décrit les tests navigateur, la mesure de performance et les tests
-du script Blender.
+du script Blender, qui ne tournent que sur votre machine.
 
 ## Si l'éditeur ne démarre pas
 

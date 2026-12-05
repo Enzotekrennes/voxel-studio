@@ -3,8 +3,11 @@ title: Tests
 description: The checks of the project and how to run them - lint, types, unit tests, browser tests, the performance run and the tests of the Blender script.
 ---
 
-The project has four kinds of checks. The first three run in seconds and are the ones the
-deployment workflow runs on the editor before it publishes.
+The project has four kinds of checks. The first three run in seconds and are the ones that
+run on GitHub: the CI workflow runs them on every push to `main` and on every pull
+request, and the deployment workflow runs them on the editor before it publishes. The
+others only run on a development machine: see
+[What is checked automatically](#what-is-checked-automatically).
 
 | Check           | Command                                         | What it covers                                                    |
 | --------------- | ----------------------------------------------- | ----------------------------------------------------------------- |
@@ -14,6 +17,24 @@ deployment workflow runs on the editor before it publishes.
 | Browser tests   | `pnpm e2e`                                      | Playwright and Chromium, on the production build                  |
 | Performance run | `pnpm perf`                                     | Measurements on a scene of 200,000 voxels                         |
 | Blender script  | `blender --background --python blender/tests/…` | The import script, run inside Blender 5.1                         |
+
+## What is checked automatically
+
+The repository carries two workflows, in `.github/workflows/`:
+
+| Workflow                                           | Starts                                            | What it runs                                                                                                                                 |
+| -------------------------------------------------- | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ci.yml`, named "CI"                               | On every push to `main` and on every pull request | `pnpm lint`, `pnpm typecheck`, `pnpm test` and `pnpm build` at the root, then `pnpm check:translations` and `pnpm build` in `documentation/` |
+| `deploy-pages.yml`, named "Deploy to GitHub Pages" | By hand only                                      | The same commands, then the publication: see [Deployment](/en/deployment/#what-the-workflow-does)                                            |
+
+The CI workflow publishes nothing, and its permissions are limited to reading the code.
+Both workflows install the dependencies with `pnpm install --frozen-lockfile`, and a
+failing step stops the run.
+
+Neither workflow runs the browser tests, the performance run, the tests of the Blender
+script or the Ruff checks of its Python code. The browser tests and the performance run
+are sensitive to the load of the machine they run on, and the tests of the Blender script
+need Blender: run them on a development machine before a publication.
 
 ## Lint, types and unit tests
 
@@ -141,5 +162,5 @@ pnpm check:translations
 The second command checks that the English and French pages match: same pages, same
 headings in the same order, same code blocks.
 
-The deployment workflow runs both, after the checks of the editor: if one fails, nothing
-is published.
+The CI workflow and the deployment workflow both run the two commands, after the checks of
+the editor. In the deployment workflow, if one fails, nothing is published.
