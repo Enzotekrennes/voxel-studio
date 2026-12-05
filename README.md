@@ -8,7 +8,7 @@ those steps, and a Blender script turns them into a construction animation.
 **[Read the documentation](https://enzotekrennes.github.io/voxel-studio/docs/)** (English and
 French)
 
-![The editor with a road cross-section built in twelve steps](.github/assets/editor.png)
+![Voxel Studio replaying a road cross-section on its timeline: the twelve build steps appear one by one, the camera orbits the finished model, then the maquette preview adds soft shadows and bevels](.github/assets/editor.gif)
 
 ![The same model rendered in Blender after the import script ran](.github/assets/blender-render.png)
 
